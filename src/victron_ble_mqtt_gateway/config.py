@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Union
 
@@ -59,7 +59,7 @@ class DeviceConfig:
     id: str
     name: str
     address: str
-    advertisement_key: str
+    advertisement_key: str = field(repr=False)
     device_type: str = "battery"
     serial: str = ""
 

@@ -1,6 +1,6 @@
 [mqtt]
 enabled = false
-host = "192.168.1.10"
+host = "mqtt.example.invalid"
 port = 1883
 username = ""
 password = ""
@@ -12,7 +12,7 @@ tls = false
 
 [influxdb]
 enabled = false
-url = "http://192.168.1.12:8086"
+url = "http://influxdb.example.invalid:8086"
 token = "paste-your-influxdb-token-here"
 org = "home"
 bucket = "victron"

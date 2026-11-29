@@ -192,7 +192,7 @@ The gateway can write to InfluxDB v2.x, including InfluxDB 2.5.1, using the `/ap
 ```toml
 [influxdb]
 enabled = true
-url = "http://192.168.1.12:8086"
+url = "http://influxdb.example.invalid:8086"
 token = "paste-your-influxdb-token-here"
 org = "home"
 bucket = "victron"
