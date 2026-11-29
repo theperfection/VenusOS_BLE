@@ -41,16 +41,27 @@ class BluezDiscoveryTest(unittest.TestCase):
         self.attempt()["error_handler"](dbus.DBusException(name="org.bluez.Error.NotReady"))
         self.glib.timeout_add_seconds.assert_called_with(1, self.scanner._attempt_discovery)
 
-    def test_transient_filter_failure_retries_and_unknown_method_allows_discovery(self):
+    def test_filter_can_recover_after_discovery_starts(self):
         self.scanner._attempt_discovery()
         callbacks = self.scanner.adapter.SetDiscoveryFilter.call_args.kwargs
         callbacks["error_handler"](dbus.DBusException(name="org.bluez.Error.Failed"))
-        self.scanner.adapter.StartDiscovery.assert_not_called()
+        self.scanner.adapter.StartDiscovery.call_args.kwargs["reply_handler"]()
         self.glib.timeout_add_seconds.assert_called_once_with(1, self.scanner._attempt_discovery)
         self.scanner._attempt_discovery()
         callbacks = self.scanner.adapter.SetDiscoveryFilter.call_args.kwargs
-        callbacks["error_handler"](dbus.DBusException(name="org.freedesktop.DBus.Error.UnknownMethod"))
+        callbacks["error_handler"](dbus.DBusException(name="org.bluez.Error.NotReady"))
+        self.glib.timeout_add_seconds.assert_called_with(2, self.scanner._attempt_discovery)
+        self.scanner._attempt_discovery()
+        self.scanner.adapter.SetDiscoveryFilter.call_args.kwargs["reply_handler"]()
         self.scanner.adapter.StartDiscovery.assert_called_once()
+        self.assertEqual(self.glib.timeout_add_seconds.call_count, 2)
+
+    def test_unknown_filter_method_still_allows_discovery(self):
+        self.scanner._attempt_discovery()
+        callbacks = self.scanner.adapter.SetDiscoveryFilter.call_args.kwargs
+        callbacks["error_handler"](dbus.DBusException(name="org.freedesktop.DBus.Error.UnknownMethod"))
+        self.scanner.adapter.StartDiscovery.call_args.kwargs["reply_handler"]()
+        self.glib.timeout_add_seconds.assert_not_called()
 
     def test_in_progress_releases_only_own_request_then_retries(self):
         self.attempt()["error_handler"](dbus.DBusException(name="org.bluez.Error.InProgress"))

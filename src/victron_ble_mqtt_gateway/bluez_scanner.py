@@ -46,6 +46,7 @@ class BluezVictronScanner:
         self.retry_source: int | None = None
         self.retry_seconds = 1
         self.discovery_generation = 0
+        self.discovery_active = False
         self.stopping = False
 
     async def start(self) -> None:
@@ -93,16 +94,25 @@ class BluezVictronScanner:
             signature="sv",
         )
 
-        def start_discovery() -> None:
-            if generation == self.discovery_generation:
-                self.adapter.StartDiscovery(
-                    reply_handler=started, error_handler=start_failed, timeout=8,
-                )
-
-        def started() -> None:
-            if generation == self.discovery_generation:
+        def start_discovery(filter_error: str | None = None) -> None:
+            def started() -> None:
+                if generation != self.discovery_generation:
+                    return
+                self.discovery_active = True
                 self.retry_seconds = 1
                 logger.info("BlueZ LE discovery active on %s", self.adapter_path)
+                if filter_error is not None:
+                    self._retry_discovery(generation, "SetDiscoveryFilter", filter_error)
+
+            self.adapter.StartDiscovery(reply_handler=started, error_handler=start_failed, timeout=8)
+
+        def filter_succeeded() -> None:
+            if generation != self.discovery_generation:
+                return
+            if self.discovery_active:
+                self.retry_seconds = 1
+            else:
+                start_discovery()
 
         def start_failed(error: dbus.DBusException) -> None:
             if generation != self.discovery_generation:
@@ -123,15 +133,20 @@ class BluezVictronScanner:
         def filter_failed(error: dbus.DBusException) -> None:
             if generation != self.discovery_generation:
                 return
-            error_name = error.get_dbus_name()
+            error_name = error.get_dbus_name() or type(error).__name__
             if error_name in UNSUPPORTED_FILTER_ERRORS:
-                logger.warning("BlueZ LE discovery filter unavailable (%s); trying discovery without it", error_name)
-                start_discovery()
-            else:
+                logger.warning("BlueZ LE discovery filter unavailable (%s)", error_name)
+                if not self.discovery_active:
+                    start_discovery()
+            elif self.discovery_active:
                 self._retry_discovery(generation, "SetDiscoveryFilter", error_name)
+            else:
+                # An adapter can accept discovery even when filtering fails.
+                # Restore the filter asynchronously if the session starts.
+                start_discovery(filter_error=error_name)
 
         self.adapter.SetDiscoveryFilter(
-            discovery_filter, reply_handler=start_discovery, error_handler=filter_failed, timeout=5,
+            discovery_filter, reply_handler=filter_succeeded, error_handler=filter_failed, timeout=5,
         )
         return False
 
@@ -145,6 +160,7 @@ class BluezVictronScanner:
 
     def _invalidate_discovery(self) -> None:
         self.discovery_generation += 1
+        self.discovery_active = False
         if self.retry_source is not None:
             GLib.source_remove(self.retry_source)
             self.retry_source = None
