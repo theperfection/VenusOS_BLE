@@ -272,14 +272,9 @@ ls -l /service/victron-ble-dbus
 
 ### BlueZ discovery methods missing on Venus OS
 
-Some Venus OS BlueZ builds expose managed BLE device objects but do not expose `SetDiscoveryFilter` or `StartDiscovery` on `org.bluez.Adapter1`. The scanner logs a warning and continues by reading existing BlueZ managed objects and listening for property events.
+The gateway retries failed discovery asynchronously, from 1 second up to 60 seconds between attempts. It keeps listening for live BlueZ device events during retries. When a build reports that discovery filtering is unsupported, the gateway also tries discovery without a filter. The gateway uses a private D-Bus connection for discovery so BlueZ can release that session when the process stops.
 
-Warnings like these are acceptable if advertisements are still parsed:
-
-```text
-BlueZ SetDiscoveryFilter failed; continuing without discovery filter
-BlueZ StartDiscovery failed; continuing with existing BlueZ device events
-```
+An announcement can refresh device availability even when its measurements are identical to the previous announcement. RSSI-only updates do not refresh availability. A valid reading also clears individual D-Bus measurement paths when the device reports those measurements as unavailable.
 
 ### Device configured but values stay empty
 

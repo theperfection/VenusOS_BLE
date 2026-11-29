@@ -45,7 +45,7 @@ class VenusDbusBridge:
                 service.register()
             self.services_by_address[device.normalized_address] = service
 
-        # La scansione BlueZ e il timeout usano lo stesso contesto GLib.
+        # Il ricevitore BLE e il timeout usano lo stesso contesto GLib.
         self.timeout_source = self.GLib.timeout_add_seconds(1, self._check_connected_timeouts)
         logger.info("Publishing %s Venus D-Bus service(s)", len(self.services_by_address))
 
@@ -238,16 +238,11 @@ class VenusDbusBridge:
             power = voltage * current
 
         logger.info("Battery values voltage=%s current=%s power=%s soc=%s temperature=%s", voltage, current, power, soc, temperature)
-        if voltage is not None:
-            service["/Dc/0/Voltage"] = round(voltage, 3)
-        if current is not None:
-            service["/Dc/0/Current"] = round(current, 3)
-        if power is not None:
-            service["/Dc/0/Power"] = round(power, 3)
-        if soc is not None:
-            service["/Soc"] = round(soc, 2)
-        if temperature is not None:
-            service["/Dc/0/Temperature"] = round(temperature, 2)
+        service["/Dc/0/Voltage"] = _rounded_measurement(voltage, 3)
+        service["/Dc/0/Current"] = _rounded_measurement(current, 3)
+        service["/Dc/0/Power"] = _rounded_measurement(power, 3)
+        service["/Soc"] = _rounded_measurement(soc, 2)
+        service["/Dc/0/Temperature"] = _rounded_measurement(temperature, 2)
 
     def _update_solar_charger_service(self, service: Any, flat: dict[str, Any]) -> None:
         battery_voltage = _first_number(flat, "battery_voltage", "voltage", "dc_0_voltage")
@@ -255,7 +250,7 @@ class VenusDbusBridge:
         solar_power = _first_number(flat, "solar_power", "yield_power")
         yield_today_wh = _first_number(flat, "yield_today")
         load_current = _first_number(flat, "external_device_load", "load_current")
-        state = flat.get("charge_state") or flat.get("device_state")
+        state = flat.get("charge_state", flat.get("device_state"))
         error = flat.get("charger_error")
 
         logger.info(
@@ -268,25 +263,18 @@ class VenusDbusBridge:
             state,
             error,
         )
-        if battery_voltage is not None:
-            service["/Dc/0/Voltage"] = round(battery_voltage, 3)
-        if battery_current is not None:
-            service["/Dc/0/Current"] = round(battery_current, 3)
-        if battery_voltage is not None and battery_current is not None:
-            service["/Dc/0/Power"] = round(battery_voltage * battery_current, 3)
-        if solar_power is not None:
-            service["/Yield/Power"] = round(solar_power, 3)
-        if yield_today_wh is not None:
-            yield_today_kwh = yield_today_wh / 1000.0
-            service["/Yield/User"] = round(yield_today_kwh, 3)
-            service["/History/Daily/0/Yield"] = round(yield_today_kwh, 3)
-        if load_current is not None:
-            service["/Load/I"] = round(load_current, 3)
-        if state is not None:
-            service["/State"] = _state_to_dbus_value(state)
-        if error is not None:
-            service["/ErrorCode"] = _error_to_dbus_value(error)
-
+        service["/Dc/0/Voltage"] = _rounded_measurement(battery_voltage, 3)
+        service["/Dc/0/Current"] = _rounded_measurement(battery_current, 3)
+        power = battery_voltage * battery_current if battery_voltage is not None and battery_current is not None else None
+        service["/Dc/0/Power"] = _rounded_measurement(power, 3)
+        service["/Yield/Power"] = _rounded_measurement(solar_power, 3)
+        yield_today_kwh = yield_today_wh / 1000.0 if yield_today_wh is not None else None
+        yield_today = _rounded_measurement(yield_today_kwh, 3)
+        service["/Yield/User"] = yield_today
+        service["/History/Daily/0/Yield"] = yield_today
+        service["/Load/I"] = _rounded_measurement(load_current, 3)
+        service["/State"] = _state_to_dbus_value(state)
+        service["/ErrorCode"] = _error_to_dbus_value(error)
 
     def _update_ac_charger_service(self, service: Any, flat: dict[str, Any]) -> None:
         state = flat.get("charge_state", flat.get("device_state"))
@@ -320,7 +308,7 @@ class VenusDbusBridge:
         input_current = _first_number(flat, "input_current")
         output_voltage = _first_number(flat, "output_voltage")
         output_current = _first_number(flat, "output_current")
-        state = flat.get("charge_state") or flat.get("device_state")
+        state = flat.get("charge_state", flat.get("device_state"))
         error = flat.get("charger_error")
         off_reason = flat.get("off_reason")
 
@@ -334,24 +322,21 @@ class VenusDbusBridge:
             error,
             off_reason,
         )
-        if input_voltage is not None:
-            service["/Dc/In/V"] = round(input_voltage, 3)
-        if input_current is not None:
-            service["/Dc/In/I"] = round(input_current, 3)
-        if input_voltage is not None and input_current is not None:
-            service["/Dc/In/P"] = round(input_voltage * input_current, 3)
-        if output_voltage is not None:
-            service["/Dc/0/Voltage"] = round(output_voltage, 3)
-        if output_current is not None:
-            service["/Dc/0/Current"] = round(output_current, 3)
-        if output_voltage is not None and output_current is not None:
-            service["/Dc/0/Power"] = round(output_voltage * output_current, 3)
-        if state is not None:
-            service["/State"] = _state_to_dbus_value(state)
-        if error is not None:
-            service["/ErrorCode"] = _error_to_dbus_value(error)
-        if off_reason is not None:
-            service["/DeviceOffReason"] = _enum_or_value(off_reason)
+        service["/Dc/In/V"] = _rounded_measurement(input_voltage, 3)
+        service["/Dc/In/I"] = _rounded_measurement(input_current, 3)
+        input_power = input_voltage * input_current if input_voltage is not None and input_current is not None else None
+        service["/Dc/In/P"] = _rounded_measurement(input_power, 3)
+        service["/Dc/0/Voltage"] = _rounded_measurement(output_voltage, 3)
+        service["/Dc/0/Current"] = _rounded_measurement(output_current, 3)
+        output_power = output_voltage * output_current if output_voltage is not None and output_current is not None else None
+        service["/Dc/0/Power"] = _rounded_measurement(output_power, 3)
+        service["/State"] = _state_to_dbus_value(state)
+        service["/ErrorCode"] = _error_to_dbus_value(error)
+        service["/DeviceOffReason"] = _enum_or_value(off_reason)
+
+
+def _rounded_measurement(value: Optional[float], digits: int) -> Optional[float]:
+    return None if value is None else round(value, digits)
 
 
 def _first_number(values: dict[str, Any], *keys: str) -> Optional[float]:

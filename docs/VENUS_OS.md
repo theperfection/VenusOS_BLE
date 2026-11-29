@@ -134,6 +134,6 @@ dbus -y com.victronenergy.charger.smartcharger /Connected GetValue
 
 ## BlueZ Compatibility Notes
 
-Venus OS 3.70 may not expose `SetDiscoveryFilter` or `StartDiscovery` on the BlueZ adapter object. The scanner treats this as non-fatal, logs a warning, scans existing BlueZ managed objects, and then listens for `InterfacesAdded` and `PropertiesChanged` events.
+The scanner retries failed BlueZ discovery calls while continuing to listen for live device events. If discovery filtering is unsupported, it tries starting discovery without the filter. A transient startup failure can therefore recover without restarting the gateway or BlueZ.
 
-This is acceptable as long as the log still shows parsed advertisements and `/Connected` becomes `1` for configured devices.
+Use `/Connected` to determine whether the gateway is receiving valid readings. When a reading omits an unavailable measurement, its D-Bus path becomes invalid even while the device remains connected. When readings stop entirely, all dynamic measurements are invalidated at the configured timeout.

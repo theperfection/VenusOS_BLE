@@ -21,6 +21,12 @@ DEVICE_IFACE = "org.bluez.Device1"
 ADAPTER_IFACE = "org.bluez.Adapter1"
 PROPERTIES_IFACE = "org.freedesktop.DBus.Properties"
 OBJECT_MANAGER_IFACE = "org.freedesktop.DBus.ObjectManager"
+DBUS = "org.freedesktop.DBus"
+UNSUPPORTED_FILTER_ERRORS = {
+    "org.bluez.Error.NotSupported",
+    "org.freedesktop.DBus.Error.UnknownMethod",
+}
+MAX_RETRY_SECONDS = 60
 VICTRON_COMPANY_ID = 0x02E1
 
 
@@ -36,8 +42,11 @@ class BluezVictronScanner:
         self.adapter: Any = None
         self.mainloop: Any = None
         self._known_devices: dict[str, Device] = {}
-        self.discovery_started = False
         self.signal_sources: list[int] = []
+        self.retry_source: int | None = None
+        self.retry_seconds = 1
+        self.discovery_generation = 0
+        self.stopping = False
 
     async def start(self) -> None:
         DBusGMainLoop(set_as_default=True)
@@ -47,14 +56,18 @@ class BluezVictronScanner:
                 GLib.unix_signal_add(GLib.PRIORITY_HIGH, stop_signal, self._quit_on_signal, stop_signal)
             )
         self.bus = dbus.SystemBus(private=True)
-        self.adapter = dbus.Interface(self.bus.get_object(BLUEZ, self.adapter_path), ADAPTER_IFACE)
-
-        self.bus.add_signal_receiver(
-            self._interfaces_added,
-            dbus_interface=OBJECT_MANAGER_IFACE,
-            signal_name="InterfacesAdded",
-            bus_name=BLUEZ,
+        self.adapter = dbus.Interface(
+            self.bus.get_object(BLUEZ, self.adapter_path, introspect=False, follow_name_owner_changes=True),
+            ADAPTER_IFACE,
         )
+
+        for signal_name, handler in (
+            ("InterfacesAdded", self._interfaces_added),
+            ("InterfacesRemoved", self._interfaces_removed),
+        ):
+            self.bus.add_signal_receiver(
+                handler, dbus_interface=OBJECT_MANAGER_IFACE, signal_name=signal_name, bus_name=BLUEZ,
+            )
         self.bus.add_signal_receiver(
             self._properties_changed,
             dbus_interface=PROPERTIES_IFACE,
@@ -62,57 +75,128 @@ class BluezVictronScanner:
             path_keyword="path",
             bus_name=BLUEZ,
         )
-
-        logger.info("Starting BlueZ LE discovery on %s", self.adapter_path)
-        discovery_filter = dbus.Dictionary(
-            {
-                dbus.String("Transport"): dbus.String("le", variant_level=1),
-                dbus.String("DuplicateData"): dbus.Boolean(True, variant_level=1),
-            },
-            signature="sv",
+        self.bus.add_signal_receiver(
+            self._owner_changed, dbus_interface=DBUS, signal_name="NameOwnerChanged",
+            bus_name=DBUS, path="/org/freedesktop/DBus", arg0=BLUEZ,
         )
-        try:
-            self.adapter.SetDiscoveryFilter(discovery_filter, timeout=5)
-        except Exception as exc:
-            logger.warning("BlueZ SetDiscoveryFilter failed; continuing without discovery filter: %s", exc)
-        try:
-            self.adapter.StartDiscovery(timeout=8)
-            self.discovery_started = True
-        except Exception as exc:
-            logger.warning("BlueZ StartDiscovery failed; continuing with existing BlueZ device events: %s", exc)
 
         logger.info("Listening for live Victron BLE advertisements from %s device(s)", len(self.devices))
+        self.retry_source = GLib.idle_add(self._attempt_discovery)
         self.mainloop.run()
+
+    def _attempt_discovery(self) -> bool:
+        self.retry_source = None
+        generation = self.discovery_generation
+        discovery_filter = dbus.Dictionary(
+            {"Transport": dbus.String("le", variant_level=1),
+             "DuplicateData": dbus.Boolean(True, variant_level=1)},
+            signature="sv",
+        )
+
+        def start_discovery() -> None:
+            if generation == self.discovery_generation:
+                self.adapter.StartDiscovery(
+                    reply_handler=started, error_handler=start_failed, timeout=8,
+                )
+
+        def started() -> None:
+            if generation == self.discovery_generation:
+                self.retry_seconds = 1
+                logger.info("BlueZ LE discovery active on %s", self.adapter_path)
+
+        def start_failed(error: dbus.DBusException) -> None:
+            if generation != self.discovery_generation:
+                return
+            error_name = error.get_dbus_name()
+            if error_name == "org.bluez.Error.InProgress":
+                # BlueZ 5.72 uses this when this sender already has a
+                # discovery client or its request is still pending. Release
+                # only this sender's session before trying again.
+                self.adapter.StopDiscovery(
+                    reply_handler=lambda: self._retry_discovery(generation, "StartDiscovery", error_name),
+                    error_handler=lambda _: self._retry_discovery(generation, "StartDiscovery", error_name),
+                    timeout=5,
+                )
+            else:
+                self._retry_discovery(generation, "StartDiscovery", error_name)
+
+        def filter_failed(error: dbus.DBusException) -> None:
+            if generation != self.discovery_generation:
+                return
+            error_name = error.get_dbus_name()
+            if error_name in UNSUPPORTED_FILTER_ERRORS:
+                logger.warning("BlueZ LE discovery filter unavailable (%s); trying discovery without it", error_name)
+                start_discovery()
+            else:
+                self._retry_discovery(generation, "SetDiscoveryFilter", error_name)
+
+        self.adapter.SetDiscoveryFilter(
+            discovery_filter, reply_handler=start_discovery, error_handler=filter_failed, timeout=5,
+        )
+        return False
+
+    def _retry_discovery(self, generation: int, operation: str, error_name: str | None) -> None:
+        if generation != self.discovery_generation:
+            return
+        delay = self.retry_seconds
+        self.retry_seconds = min(delay * 2, MAX_RETRY_SECONDS)
+        logger.warning("BlueZ %s failed on %s (%s); retrying in %ss", operation, self.adapter_path, error_name, delay)
+        self.retry_source = GLib.timeout_add_seconds(delay, self._attempt_discovery)
+
+    def _invalidate_discovery(self) -> None:
+        self.discovery_generation += 1
+        if self.retry_source is not None:
+            GLib.source_remove(self.retry_source)
+            self.retry_source = None
+
+    def _restart_discovery(self) -> None:
+        if self.stopping:
+            return
+        self._invalidate_discovery()
+        self.retry_seconds = 1
+        self.retry_source = GLib.idle_add(self._attempt_discovery)
 
     def _quit_on_signal(self, stop_signal: int) -> bool:
         logger.info("Received signal %s; stopping", stop_signal)
+        self.stopping = True
+        self._invalidate_discovery()
         if self.mainloop is not None:
             self.mainloop.quit()
         return True
 
     async def stop(self) -> None:
+        self.stopping = True
+        self._invalidate_discovery()
         try:
-            if self.discovery_started:
-                self.adapter.StopDiscovery(timeout=5)
-        except dbus.DBusException:
-            logger.exception("Failed to stop BlueZ discovery")
-        finally:
-            self.discovery_started = False
+            # BlueZ releases discovery and filters when our private sender
+            # disconnects, including a StartDiscovery still in flight.
             if self.bus is not None:
                 self.bus.close()
                 self.bus = None
+        finally:
             for source_id in self.signal_sources:
                 GLib.source_remove(source_id)
             self.signal_sources.clear()
 
+    def _owner_changed(self, name: str, old_owner: str, new_owner: str) -> None:
+        self._restart_discovery()
+
     def _interfaces_added(self, path: str, interfaces: dict[str, Any]) -> None:
+        if path == self.adapter_path and ADAPTER_IFACE in interfaces:
+            self._restart_discovery()
         props = interfaces.get(DEVICE_IFACE)
         if props:
             self._handle_device(path, props)
 
+    def _interfaces_removed(self, path: str, interfaces: list[str]) -> None:
+        if path == self.adapter_path and ADAPTER_IFACE in interfaces:
+            self._restart_discovery()
+
     def _properties_changed(self, interface: str, changed: dict[str, Any], invalidated: list[str], path: str | None = None) -> None:
         if interface == DEVICE_IFACE:
             self._handle_device(path or "", changed)
+        elif interface == ADAPTER_IFACE and path == self.adapter_path and "Powered" in changed:
+            self._restart_discovery()
 
     def _handle_device(self, path: str, props: dict[str, Any]) -> None:
         if not path.startswith(f"{self.adapter_path}/dev_"):

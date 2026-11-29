@@ -137,6 +137,57 @@ class ChargerBridgeTest(unittest.TestCase):
                 self.assertEqual(service["/Connected"], 0)
                 self.assertIsNone(service[measured_path])
 
+    def test_live_partial_snapshots_clear_derived_and_missing_values(self):
+        examples = {
+            "battery": (
+                {"voltage": 12.5, "current": 1, "soc": 90},
+                {"voltage": 12.5},
+                ("/Dc/0/Current", "/Dc/0/Power", "/Soc"),
+            ),
+            "smartsolar": (
+                {"battery_voltage": 12.5, "battery_charging_current": 2, "yield_today": 100, "charge_state": "bulk"},
+                {"battery_voltage": 12.5, "charge_state": 0},
+                ("/Dc/0/Current", "/Dc/0/Power", "/Yield/User", "/History/Daily/0/Yield"),
+            ),
+            "orion_xs": (
+                {"input_voltage": 12.5, "input_current": 3, "off_reason": 129, "charge_state": "bulk"},
+                {"input_voltage": 12.5, "charge_state": 0},
+                ("/Dc/In/I", "/Dc/In/P", "/DeviceOffReason"),
+            ),
+        }
+        for device_type, (complete, partial, stale_paths) in examples.items():
+            with self.subTest(device_type=device_type):
+                device = replace(self.config.devices[0], device_type=device_type)
+                bridge = VenusDbusBridge(replace(self.config, devices=[device]))
+                bridge.GLib, bridge.dbus = Mock(), Mock()
+                bridge.VeDbusService = FakeService
+                with patch.object(bridge, "_load_venus_modules"):
+                    bridge.connect()
+                self.addCleanup(bridge.close)
+                service = bridge.services_by_address[self.address]
+                bridge.publish_reading(self.address, None, None, complete)
+                self.assertTrue(all(service[path] is not None for path in stale_paths))
+                bridge.publish_reading(self.address, None, None, partial)
+                self.assertEqual(service["/Connected"], 1)
+                self.assertTrue(all(service[path] is None for path in stale_paths))
+                if "/State" in service:
+                    self.assertEqual(service["/State"], 0)
+
+    def test_duplicate_reading_refreshes_expiry_without_adding_power(self):
+        readings = {"output_voltage1": 12.8, "output_current1": 2.5}
+        for timestamp in (100, 109):
+            with patch("victron_ble_mqtt_gateway.venus_dbus.time.monotonic", return_value=timestamp):
+                self.publish(**readings)
+        with patch("victron_ble_mqtt_gateway.venus_dbus.time.monotonic", return_value=110):
+            self.bridge._check_connected_timeouts()
+        self.assertEqual(self.service["/Connected"], 1)
+        self.assertEqual(self.service["/Dc/0/Power"], 32)
+        with patch("victron_ble_mqtt_gateway.venus_dbus.time.monotonic", return_value=119):
+            self.bridge._check_connected_timeouts()
+        self.assertEqual(self.service["/Connected"], 0)
+        self.publish(**readings)
+        self.assertEqual(self.service["/Dc/0/Power"], 32)
+
 
 class BluezScannerTest(unittest.TestCase):
     def test_repeated_events_are_accepted_only_from_configured_adapter_and_address(self):
@@ -152,6 +203,7 @@ class BluezScannerTest(unittest.TestCase):
         bridge.publish_reading.assert_not_called()
         for _ in range(2):
             scanner._handle_device(f"/org/bluez/hci0/dev_{device_suffix}", props)
+        scanner._handle_device(f"/org/bluez/hci0/dev_{device_suffix}", {"RSSI": -50})
         self.assertEqual(bridge.publish_reading.call_count, 2)
 
     def test_failed_parse_cannot_publish_or_log_encrypted_frame(self):
