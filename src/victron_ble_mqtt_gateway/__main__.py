@@ -27,23 +27,20 @@ def main() -> None:
 async def run(config_path: Path) -> None:
     config = load_config(config_path)
     bridge = MultiBridge(config)
-    if config.venus_dbus.enabled:
+    adapter = config.bluetooth.adapter
+    if config.bluetooth.backend == "hci":
+        from .hci_scanner import HciVictronScanner
+
+        scanner = HciVictronScanner(config.devices, bridge, adapter)
+    elif config.venus_dbus.enabled:
         from .bluez_scanner import BluezVictronScanner
 
-        scanner = BluezVictronScanner(config.devices, bridge)
+        adapter_path = "/org/bluez/" + ("hci0" if adapter == "auto" else adapter)
+        scanner = BluezVictronScanner(config.devices, bridge, adapter_path)
     else:
-        from bleak.exc import BleakBluetoothNotAvailableError
         from .scanner import VictronMqttScanner
 
-        try:
-            scanner = VictronMqttScanner(config.devices, bridge)
-        except BleakBluetoothNotAvailableError as exc:
-            logging.error(
-                "No powered Bluetooth adapter found. On Raspberry Pi, check: "
-                "sudo systemctl enable --now bluetooth; rfkill list bluetooth; "
-                "sudo rfkill unblock bluetooth; bluetoothctl show."
-            )
-            raise SystemExit(2) from exc
+        scanner = VictronMqttScanner(config.devices, bridge, None if adapter == "auto" else adapter)
     stop_event = asyncio.Event()
 
     runs_until_stopped = getattr(scanner, "runs_until_stopped", False)

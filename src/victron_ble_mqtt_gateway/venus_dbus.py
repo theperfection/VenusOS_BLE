@@ -237,7 +237,7 @@ class VenusDbusBridge:
         if power is None and voltage is not None and current is not None:
             power = voltage * current
 
-        logger.info("Battery values voltage=%s current=%s power=%s soc=%s temperature=%s", voltage, current, power, soc, temperature)
+        logger.debug("Battery values voltage=%s current=%s power=%s soc=%s temperature=%s", voltage, current, power, soc, temperature)
         service["/Dc/0/Voltage"] = _rounded_measurement(voltage, 3)
         service["/Dc/0/Current"] = _rounded_measurement(current, 3)
         service["/Dc/0/Power"] = _rounded_measurement(power, 3)
@@ -253,7 +253,7 @@ class VenusDbusBridge:
         state = flat.get("charge_state", flat.get("device_state"))
         error = flat.get("charger_error")
 
-        logger.info(
+        logger.debug(
             "SmartSolar values battery_v=%s battery_a=%s solar_w=%s yield_today_wh=%s load_a=%s state=%s error=%s",
             battery_voltage,
             battery_current,
@@ -312,7 +312,7 @@ class VenusDbusBridge:
         error = flat.get("charger_error")
         off_reason = flat.get("off_reason")
 
-        logger.info(
+        logger.debug(
             "Orion XS values in_v=%s in_a=%s out_v=%s out_a=%s state=%s error=%s off_reason=%s",
             input_voltage,
             input_current,

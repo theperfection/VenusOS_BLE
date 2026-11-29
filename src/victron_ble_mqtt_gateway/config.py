@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Union
@@ -69,12 +70,29 @@ class DeviceConfig:
 
 
 @dataclass(frozen=True)
+class BluetoothConfig:
+    backend: str = "bluez"
+    adapter: str = "auto"
+
+    def __post_init__(self) -> None:
+        if self.backend not in ("bluez", "hci"):
+            raise ValueError('[bluetooth].backend must be "bluez" or "hci"')
+        if self.adapter != "auto" and (
+            not isinstance(self.adapter, str)
+            or not re.fullmatch(r"hci(?:0|[1-9][0-9]{0,4})", self.adapter)
+            or int(self.adapter[3:]) >= 65535
+        ):
+            raise ValueError('[bluetooth].adapter must be "auto" or a Linux controller name such as "hci0"')
+
+
+@dataclass(frozen=True)
 class AppConfig:
     mqtt: MqttConfig
     influxdb: InfluxConfig
     venus_dbus: VenusDbusConfig
     bridge: BridgeConfig
     devices: list[DeviceConfig]
+    bluetooth: BluetoothConfig = field(default_factory=BluetoothConfig)
 
 
 def normalize_ble_address(address: str) -> str:
@@ -92,6 +110,7 @@ def load_config(path: Union[str, Path]) -> AppConfig:
     else:
         raw = _parse_simple_toml(config_path.read_text())
 
+    bluetooth = BluetoothConfig(**raw.get("bluetooth", {}))
     mqtt = MqttConfig(**raw.get("mqtt", {}))
     influxdb = InfluxConfig(**raw.get("influxdb", {}))
     venus_dbus = VenusDbusConfig(**raw.get("venus_dbus", {}))
@@ -120,7 +139,9 @@ def load_config(path: Union[str, Path]) -> AppConfig:
         seen_ids.add(device.id)
         seen_addresses.add(device.normalized_address)
 
-    return AppConfig(mqtt=mqtt, influxdb=influxdb, venus_dbus=venus_dbus, bridge=bridge, devices=devices)
+    return AppConfig(
+        mqtt=mqtt, influxdb=influxdb, venus_dbus=venus_dbus, bridge=bridge, devices=devices, bluetooth=bluetooth,
+    )
 
 
 def _parse_device(raw: dict[str, Any]) -> DeviceConfig:

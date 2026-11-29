@@ -194,8 +194,8 @@ class BluezScannerTest(unittest.TestCase):
         config = make_charger_config()
         bridge = Mock()
         scanner = BluezVictronScanner(config.devices, bridge)
-        scanner._get_device = Mock()
-        scanner._get_device.return_value.parse.return_value = {"output_voltage1": 12.5}
+        scanner.readings._get_device = Mock()
+        scanner.readings._get_device.return_value.parse.return_value = {"output_voltage1": 12.5}
         props = {"ManufacturerData": {VICTRON_COMPANY_ID: bytes([16, 1, 2, 3])}}
         device_suffix = config.devices[0].address.replace(":", "_")
         scanner._handle_device(f"/org/bluez/hci1/dev_{device_suffix}", props)
@@ -210,10 +210,10 @@ class BluezScannerTest(unittest.TestCase):
         config = make_charger_config()
         bridge = Mock()
         scanner = BluezVictronScanner(config.devices, bridge)
-        scanner._get_device = Mock(side_effect=ValueError("private text"))
+        scanner.readings._get_device = Mock(side_effect=ValueError("private text"))
         device_suffix = config.devices[0].address.replace(":", "_")
         raw_frame = bytes([16, 123, 45, 67])
-        with self.assertLogs("victron_ble_mqtt_gateway.bluez_scanner") as log_output:
+        with self.assertLogs("victron_ble_mqtt_gateway.advertisements") as log_output:
             scanner._handle_device(
                 f"/org/bluez/hci0/dev_{device_suffix}",
                 {"ManufacturerData": {VICTRON_COMPANY_ID: raw_frame}},

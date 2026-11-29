@@ -8,7 +8,7 @@ The project vendors the BLE parser logic from [`victron_ble`](https://github.com
 
 ## About this fork
 
-This is a fork of [mk4001/VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE). The gateway, its Venus D-Bus mappings and its documentation are MK4001's work; the BLE parser is [keshavdv/victron-ble](https://github.com/keshavdv/victron-ble). This fork adds fixes found while running it against a Blue Smart IP65 12/5 charger on a Raspberry Pi 3B with Venus OS v3.85, each on its own branch and offered upstream as a pull request:
+This repository builds on [Dewieinns/VenusOS_BLE](https://github.com/Dewieinns/VenusOS_BLE), itself a fork of [mk4001/VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE). The gateway, its Venus D-Bus mappings and its documentation are MK4001's work; the BLE parser is [keshavdv/victron-ble](https://github.com/keshavdv/victron-ble). Dewieinns added fixes found while running it against a Blue Smart IP65 12/5 charger on a Raspberry Pi 3B with Venus OS v3.85, each on its own branch and offered upstream as a pull request:
 
 | Branch | Fix |
 |---|---|
@@ -20,7 +20,7 @@ This is a fork of [mk4001/VenusOS_BLE](https://github.com/mk4001/VenusOS_BLE). T
 | `fix/clean-shutdown` | The process ignored SIGTERM, so `svc -d` / `svc -t` could not stop it. |
 | `chore/gitignore-and-lf` | Ignore Python caches and the live `config.toml`; keep LF endings for the Venus scripts. |
 
-`main` here is upstream plus those branches.
+The table documents the inherited fixes. [Project status](docs/PROJECT_STATUS.md) records validation for this repository.
 
 ## Current Status
 
@@ -63,7 +63,7 @@ vi config.toml
 PYTHONPATH=src python3 -m victron_ble_mqtt_gateway --config config.toml -v
 ```
 
-When the manual run works, install the runit service:
+When the manual run works, install the daemontools service:
 
 ```bash
 cd /data/victron-ble-dbus
@@ -87,11 +87,7 @@ svc -d /service/victron-ble-dbus   # stop/down
 svc -t /service/victron-ble-dbus   # terminate/restart
 ```
 
-If you launched a manual foreground process and need to stop it:
-
-```bash
-pkill -9 -f victron_ble_mqtt_gateway
-```
+Stop a manual foreground run with Ctrl+C.
 
 ## Configuration
 
@@ -125,6 +121,20 @@ smartcharger  AC charger mapping
 
 Aliases accepted by the code include `dcdc`, `dc_dc`, `solar_charger`, `solarcharger`, `mppt`, `ac_charger`, and `charger`.
 
+### Bluetooth backend
+
+Existing configurations use BlueZ. To select the passive Linux HCI receiver, add:
+
+```toml
+[bluetooth]
+backend = "hci"
+adapter = "auto"
+```
+
+HCI listens to advertising reports from a scan already running on that controller. On Venus OS the native `dbus-ble-sensors` service can supply the scan when Bluetooth sensors are enabled. The listener needs PyGObject/GLib and the process needs permission to receive raw LE Meta events (normally `CAP_NET_RAW` on Linux). `auto` opens one controller, trying available indexes in ascending order. Set `adapter = "hci0"` or another controller name to pin the receiver to the controller used by the scanner. With the native BlueZ backend, the default Venus controller is `hci0`.
+
+When the scan stops, HCI waits for traffic to resume and D-Bus measurements expire normally. To roll back, set `backend = "bluez"` or remove the entire `[bluetooth]` section, then restart the gateway. See the [Venus OS deployment guide](docs/VENUS_OS.md) for scan ownership and rollback details.
+
 ## D-Bus Checks
 
 List services:
@@ -150,7 +160,7 @@ dbus -y com.victronenergy.charger.smartcharger /Dc/0/Current GetValue
 dbus -y com.victronenergy.charger.smartcharger /Temperature GetValue
 ```
 
-The bridge sets `/Connected` to `0` when no BLE advertisement is seen for `connected_timeout_seconds`.
+The bridge sets `/Connected` to `0` and clears live readings when no valid Victron advertisement is received for `connected_timeout_seconds`.
 
 For Orion XS, unknown `OffReason` values are kept as raw integers instead of failing the parse. For example, `/DeviceOffReason = 129` is valid output when the device reports a newer or undocumented off reason.
 
@@ -168,7 +178,7 @@ cp examples/config.example.toml config.toml
 victron-ble-mqtt-gateway --config config.toml -v
 ```
 
-MQTT and InfluxDB outputs are optional. They can be enabled alongside or instead of Venus D-Bus in `config.toml`.
+MQTT and InfluxDB outputs are optional. They can be enabled alongside or instead of Venus D-Bus in `config.toml`. Install `paho-mqtt` or `influxdb-client` for the outputs you enable. A Linux installation using BlueZ without Venus D-Bus uses `bleak`. The HCI receiver uses the system GLib introspection bindings. The vendored Instant Readout parser uses `cryptography`.
 
 ### MQTT
 
@@ -286,9 +296,4 @@ An announcement can refresh device availability even when its measurements are i
 
 ### Bus name already exists
 
-A previous foreground run or service instance is still alive:
-
-```bash
-svc -d /service/victron-ble-dbus 2>/dev/null
-pkill -9 -f victron_ble_mqtt_gateway
-```
+Stop any previous foreground run with Ctrl+C or send SIGTERM to its process. To stop the supervised instance, use `svc -d /service/victron-ble-dbus`.
