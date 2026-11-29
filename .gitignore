@@ -2,4 +2,28 @@ __pycache__/
 *.pyc
 
 # Real configs hold Instant Readout keys; only examples/ belongs in git.
-/config.toml
+/config*.toml
+/config.local.*
+/.env
+/.env.*
+/private/
+/local-security/
+/logs/
+/captures/
+/reports/
+/.venv/
+*.key
+*.pem
+*.p12
+*.pfx
+*.ppk
+*.log
+*.pcap
+*.pcapng
+*.btsnoop
+*.bundle
+*.zip
+*.tar
+*.tar.*
+*.tgz
+*.7z

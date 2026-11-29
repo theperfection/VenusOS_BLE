@@ -1,0 +1,7 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Two cyclic AES examples inherited from public upstream documentation"
+regexTarget = "secret"
+regexes = ['^(?:0123456789abcdef){2}$', '^(?:fedcba9876543210){2}$']
