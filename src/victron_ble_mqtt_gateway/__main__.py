@@ -46,21 +46,25 @@ async def run(config_path: Path) -> None:
             raise SystemExit(2) from exc
     stop_event = asyncio.Event()
 
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, stop_event.set)
-        except NotImplementedError:
-            pass
+    runs_until_stopped = getattr(scanner, "runs_until_stopped", False)
+    if not runs_until_stopped:
+        loop = asyncio.get_running_loop()
+        for stop_signal in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(stop_signal, stop_event.set)
+            except NotImplementedError:
+                pass
 
-    bridge.connect()
     try:
+        bridge.connect()
         await scanner.start()
-        if not getattr(scanner, "runs_until_stopped", False):
+        if not runs_until_stopped:
             await stop_event.wait()
     finally:
-        await scanner.stop()
-        bridge.close()
+        try:
+            await scanner.stop()
+        finally:
+            bridge.close()
 
 
 if __name__ == "__main__":

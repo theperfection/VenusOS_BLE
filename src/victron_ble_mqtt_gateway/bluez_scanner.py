@@ -36,23 +36,31 @@ class BluezVictronScanner:
         self.adapter: Any = None
         self.mainloop: Any = None
         self._known_devices: dict[str, Device] = {}
-        self._seen_data: set[bytes] = set()
+        self.discovery_started = False
+        self.signal_sources: list[int] = []
 
     async def start(self) -> None:
         DBusGMainLoop(set_as_default=True)
-        self.bus = dbus.SystemBus()
+        self.mainloop = GLib.MainLoop()
+        for stop_signal in (signal.SIGINT, signal.SIGTERM):
+            self.signal_sources.append(
+                GLib.unix_signal_add(GLib.PRIORITY_HIGH, stop_signal, self._quit_on_signal, stop_signal)
+            )
+        self.bus = dbus.SystemBus(private=True)
         self.adapter = dbus.Interface(self.bus.get_object(BLUEZ, self.adapter_path), ADAPTER_IFACE)
 
         self.bus.add_signal_receiver(
             self._interfaces_added,
             dbus_interface=OBJECT_MANAGER_IFACE,
             signal_name="InterfacesAdded",
+            bus_name=BLUEZ,
         )
         self.bus.add_signal_receiver(
             self._properties_changed,
             dbus_interface=PROPERTIES_IFACE,
             signal_name="PropertiesChanged",
             path_keyword="path",
+            bus_name=BLUEZ,
         )
 
         logger.info("Starting BlueZ LE discovery on %s", self.adapter_path)
@@ -64,59 +72,38 @@ class BluezVictronScanner:
             signature="sv",
         )
         try:
-            self.adapter.SetDiscoveryFilter(discovery_filter)
+            self.adapter.SetDiscoveryFilter(discovery_filter, timeout=5)
         except Exception as exc:
             logger.warning("BlueZ SetDiscoveryFilter failed; continuing without discovery filter: %s", exc)
         try:
-            self.adapter.StartDiscovery()
+            self.adapter.StartDiscovery(timeout=8)
+            self.discovery_started = True
         except Exception as exc:
             logger.warning("BlueZ StartDiscovery failed; continuing with existing BlueZ device events: %s", exc)
 
-        self._scan_existing_bluez_devices()
-        self.mainloop = GLib.MainLoop()
-        GLib.idle_add(self._log_ready)
-        # The GLib main loop blocks the asyncio loop, so asyncio's signal
-        # handlers never run while it does. Handle SIGINT/SIGTERM here and
-        # return once the loop stops, so supervisors like daemontools can stop
-        # the service.
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self._quit_on_signal, sig)
+        logger.info("Listening for live Victron BLE advertisements from %s device(s)", len(self.devices))
         self.mainloop.run()
 
-    def _quit_on_signal(self, sig: int) -> bool:
-        logger.info("Received signal %s; stopping", sig)
+    def _quit_on_signal(self, stop_signal: int) -> bool:
+        logger.info("Received signal %s; stopping", stop_signal)
         if self.mainloop is not None:
             self.mainloop.quit()
-        return False
+        return True
 
     async def stop(self) -> None:
-        if self.adapter is not None:
-            try:
-                self.adapter.StopDiscovery()
-            except Exception:
-                logger.exception("Failed to stop BlueZ discovery")
-        if self.mainloop is not None:
-            self.mainloop.quit()
-
-
-    def _scan_existing_bluez_devices(self) -> None:
-        if self.bus is None:
-            return
         try:
-            manager = dbus.Interface(self.bus.get_object(BLUEZ, "/"), OBJECT_MANAGER_IFACE)
-            objects = manager.GetManagedObjects()
-        except Exception as exc:
-            logger.warning("Failed to read existing BlueZ managed objects: %s", exc)
-            return
-
-        for path, interfaces in objects.items():
-            props = interfaces.get(DEVICE_IFACE)
-            if props:
-                self._handle_device(str(path), props)
-
-    def _log_ready(self) -> bool:
-        logger.info("Listening for Victron BLE advertisements from %s device(s)", len(self.devices))
-        return False
+            if self.discovery_started:
+                self.adapter.StopDiscovery(timeout=5)
+        except dbus.DBusException:
+            logger.exception("Failed to stop BlueZ discovery")
+        finally:
+            self.discovery_started = False
+            if self.bus is not None:
+                self.bus.close()
+                self.bus = None
+            for source_id in self.signal_sources:
+                GLib.source_remove(source_id)
+            self.signal_sources.clear()
 
     def _interfaces_added(self, path: str, interfaces: dict[str, Any]) -> None:
         props = interfaces.get(DEVICE_IFACE)
@@ -128,6 +115,13 @@ class BluezVictronScanner:
             self._handle_device(path or "", changed)
 
     def _handle_device(self, path: str, props: dict[str, Any]) -> None:
+        if not path.startswith(f"{self.adapter_path}/dev_"):
+            return
+        address = _address_from_props_or_path(props, path)
+        normalized_address = normalize_ble_address(address or "")
+        if normalized_address not in self.devices:
+            return
+
         manufacturer = props.get("ManufacturerData")
         if not manufacturer or VICTRON_COMPANY_ID not in manufacturer:
             return
@@ -135,35 +129,17 @@ class BluezVictronScanner:
         raw_data = bytes(manufacturer[VICTRON_COMPANY_ID])
         if not raw_data.startswith(b"\x10"):
             return
-        if raw_data in self._seen_data:
-            return
-        if len(self._seen_data) > 1000:
-            self._seen_data.clear()
-        self._seen_data.add(raw_data)
-
-        address = _address_from_props_or_path(props, path)
-        normalized_address = normalize_ble_address(address or "")
-        if not address or normalized_address not in self.devices:
-            logger.debug(
-                "Ignoring unconfigured Victron device %s normalized=%s configured=%s: %s",
-                address,
-                normalized_address,
-                sorted(self.devices.keys()),
-                raw_data.hex(),
-            )
-            return
-
         rssi = props.get("RSSI")
         name = props.get("Name") or props.get("Alias")
         try:
             device = self._get_device(normalized_address, raw_data)
             parsed = device.parse(raw_data)
             payload = json.loads(json.dumps(parsed, cls=DeviceDataEncoder))
-        except Exception:
-            logger.exception("Failed to parse Victron advertisement from %s: %s", address, raw_data.hex())
+        except Exception as error:
+            logger.warning("Failed to parse Victron advertisement from %s (%s)", address, type(error).__name__)
             return
 
-        logger.info("Parsed Victron advertisement from %s: %s", address, payload)
+        logger.debug("Parsed Victron advertisement from %s", address)
         self.bridge.publish_reading(address=normalized_address, name=name, rssi=int(rssi) if rssi is not None else None, payload=payload)
 
     def _get_device(self, address: str, raw_data: bytes) -> Device:
@@ -172,7 +148,7 @@ class BluezVictronScanner:
             device_config = self.devices[normalized]
             device_klass = detect_device_type(raw_data)
             if not device_klass:
-                raise ValueError(f"Could not identify Victron device type for {address}: {raw_data.hex()}")
+                raise ValueError("Could not identify Victron device type")
             self._known_devices[normalized] = device_klass(device_config.advertisement_key)
         return self._known_devices[normalized]
 
