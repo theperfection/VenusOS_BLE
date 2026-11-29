@@ -35,7 +35,7 @@ PRIVATE_EXTENSIONS = {
     ".key", ".pem", ".p12", ".pfx", ".ppk", ".log", ".pcap", ".pcapng", ".btsnoop",
     ".pyc", ".pyo", ".sqlite", ".db", ".csv", ".xlsx",
 }
-PRIVATE_DIRECTORIES = {"captures", "logs", "reports", "secrets", "local-security", ".venv", "__pycache__"}
+PRIVATE_DIRECTORIES = {"captures", "logs", "reports", "private", "secrets", "local-security", ".venv", "__pycache__"}
 DEMO_MACS = {
     b"aabbccddeeff", b"aabbccddee00", b"aabbccddee01", b"aabbccddee02",
     b"aabbccddee03", b"aabbccddee04", b"020000000001", b"020000000002",
@@ -47,6 +47,7 @@ DEMO_NETWORKS = [ipaddress.ip_network(value) for value in (
 )]
 DEMO_AES_KEYS = {alphabet * 2 for alphabet in (b"0123456789abcdef", b"fedcba9876543210")}
 ENCODED_TOKEN = re.compile(rb"(?<![0-9A-Za-z+/_-])[0-9A-Za-z+/_-]{8,}={0,2}(?![0-9A-Za-z+/_=-])")
+READABLE_FRAGMENT = re.compile(rb"[\t\r\n -~]{8,}")
 
 
 class AuditError(Exception):
@@ -100,7 +101,7 @@ def path_reasons(path):
         return {"archivio o bundle"}
     if normalized.suffix in PRIVATE_EXTENSIONS or PRIVATE_DIRECTORIES.intersection(normalized.parts):
         return {"artefatto locale o file di credenziali"}
-    if name == ".env" or name.startswith(".env.") or name in {
+    if name == ".env" or name.startswith((".env.", "config.local.")) or name in {
         "id_rsa", "id_ed25519", "id_ecdsa", "known_hosts", "authorized_keys",
     }:
         return {"configurazione privata"}
@@ -159,6 +160,8 @@ def protected_variants(values):
     for value in values:
         for spelling in {value, value.lower(), value.upper()}:
             variations = {spelling}
+            for encoding in ("utf-16-le", "utf-16-be"):
+                variations.add(spelling.decode("utf-8").encode(encoding))
             if re.fullmatch(rb"[0-9a-fA-F]{32}", spelling):
                 variations.add(binascii.unhexlify(spelling))
             variants.update(variations)
@@ -211,11 +214,8 @@ class Audit:
         for decoded in decoded_candidates(data):
             if self.is_protected(decoded):
                 self.findings.add("dato riservato locale in forma codificata")
-            # Evita di inviare al rilevatore decodifiche casuali di parole o hash.
-            if decoded and all(byte in b"\t\r\n" or 32 <= byte <= 126 for byte in decoded):
-                self.findings.update(content_reasons(decoded))
-                if any(marker in decoded for marker in (b"=", b":", b"-----", b"_")):
-                    self.gitleaks_input.append(decoded)
+            self.findings.update(content_reasons(decoded))
+            self.gitleaks_input.extend(READABLE_FRAGMENT.findall(decoded))
 
     def history(self, refs):
         assert_complete_checkout(self.root)

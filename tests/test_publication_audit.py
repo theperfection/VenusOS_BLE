@@ -54,12 +54,15 @@ class PublicationAuditTest(unittest.TestCase):
             archive.writestr("sample.txt", "synthetic")
         (self.repo / "artifact.payload").write_bytes(container.getvalue())
         self.git("check-ignore", "artifact.payload")
-        (self.repo / "backup.data").write_bytes(b"# v" + b"2 git bundle\n")
+        (self.repo / "backup.data").write_bytes(base64.b64encode(b"# v" + b"2 git bundle\n"))
         audit = Audit(self.repo)
         audit.worktree()
         self.assertIn("archivio o bundle", audit.findings)
         self.assertIn(b"artifact.payload", audit.scanned_paths)
         self.assertIn(b"backup.data", audit.scanned_paths)
+        encoded_bundle = Audit(self.repo)
+        encoded_bundle.data((self.repo / "backup.data").read_bytes())
+        self.assertIn("archivio o bundle", encoded_bundle.findings)
 
     def test_index_inspection_is_independent_of_worktree(self):
         fake_key = bytes(range(71, 87)).hex().encode()
