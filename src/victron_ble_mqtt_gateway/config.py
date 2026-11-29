@@ -61,6 +61,7 @@ class DeviceConfig:
     address: str
     advertisement_key: str
     device_type: str = "battery"
+    serial: str = ""
 
     @property
     def normalized_address(self) -> str:
@@ -141,6 +142,7 @@ def _parse_device(raw: dict[str, Any]) -> DeviceConfig:
         address=str(raw["address"]).strip(),
         advertisement_key=key,
         device_type=str(raw.get("device_type", "battery")).strip().lower(),
+        serial=str(raw.get("serial", "")).strip(),
     )
 
 

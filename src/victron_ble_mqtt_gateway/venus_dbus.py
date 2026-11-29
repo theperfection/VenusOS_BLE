@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import sys
-import threading
 import time
 from enum import Enum
 from typing import Any, Optional
@@ -14,6 +13,16 @@ from .topics import clean_topic_part, flatten_payload
 
 logger = logging.getLogger(__name__)
 
+CHARGER_OUTPUT_COUNT = 3
+CHARGER_DYNAMIC_PATHS = (
+    "/State", "/ErrorCode", "/NrOfOutputs", "/Temperature",
+    "/Ac/In/1/Current", "/Ac/In/L1/I",
+) + tuple(
+    f"/Dc/{output_index}/{quantity}"
+    for output_index in range(CHARGER_OUTPUT_COUNT)
+    for quantity in ("Voltage", "Current", "Power")
+)
+
 
 class VenusDbusBridge:
     def __init__(self, config: AppConfig) -> None:
@@ -22,8 +31,7 @@ class VenusDbusBridge:
         self.services_by_address: dict[str, Any] = {}
         self.last_seen_by_address: dict[str, float] = {}
         self.value_paths_by_service: dict[int, list[str]] = {}
-        self.mainloop: Any = None
-        self.thread: Optional[threading.Thread] = None
+        self.timeout_source: Optional[int] = None
         self.GLib: Any = None
         self.dbus: Any = None
 
@@ -37,23 +45,23 @@ class VenusDbusBridge:
                 service.register()
             self.services_by_address[device.normalized_address] = service
 
-        self.GLib.timeout_add_seconds(10, self._check_connected_timeouts)
-        self.mainloop = self.GLib.MainLoop()
-        self.thread = threading.Thread(target=self.mainloop.run, name="venus-dbus-mainloop", daemon=True)
-        self.thread.start()
+        # La scansione BlueZ e il timeout usano lo stesso contesto GLib.
+        self.timeout_source = self.GLib.timeout_add_seconds(1, self._check_connected_timeouts)
         logger.info("Publishing %s Venus D-Bus service(s)", len(self.services_by_address))
 
     def close(self) -> None:
-        if self.mainloop is not None:
-            self.mainloop.quit()
-        if self.thread is not None:
-            self.thread.join(timeout=2)
+        if self.timeout_source is not None:
+            self.GLib.source_remove(self.timeout_source)
+            self.timeout_source = None
+        self.services_by_address.clear()
+        self.last_seen_by_address.clear()
+        self.value_paths_by_service.clear()
 
     def publish_reading(self, address: str, name: Optional[str], rssi: Optional[int], payload: dict[str, Any]) -> None:
         normalized = address.lower()
         service = self.services_by_address[normalized]
         flat = flatten_payload(payload)
-        logger.info("Updating Venus D-Bus service for %s with %s", normalized, flat)
+        logger.debug("Updating Venus D-Bus service for %s", normalized)
         self._update_battery_service(normalized, service, flat, rssi)
 
     def _load_venus_modules(self) -> None:
@@ -112,6 +120,8 @@ class VenusDbusBridge:
         service.add_path("/DeviceInstance", device_instance)
         service.add_path("/ProductName", device.name)
         service.add_path("/ProductId", int(self.config.venus_dbus.product_id))
+        if device.serial:
+            service.add_path("/Serial", device.serial)
         service.add_path("/Connected", 0)
         service.add_path("/CustomName", device.name)
 
@@ -173,21 +183,8 @@ class VenusDbusBridge:
         service = self._new_service(service_name)
         self._add_common_paths(service, device, device_instance)
         service.add_path("/DeviceType", "charger")
-        service.add_path("/Mode", 1)
-        self._add_value_path(service, "/State")
-        self._add_value_path(service, "/ErrorCode")
-        service.add_path("/NrOfOutputs", 1)
-        self._add_value_path(service, "/Temperature")
-        self._add_value_path(service, "/Ac/In/1/Current")
-        self._add_value_path(service, "/Dc/0/Voltage")
-        self._add_value_path(service, "/Dc/0/Current")
-        self._add_value_path(service, "/Dc/0/Power")
-        self._add_value_path(service, "/Dc/1/Voltage")
-        self._add_value_path(service, "/Dc/1/Current")
-        self._add_value_path(service, "/Dc/1/Power")
-        self._add_value_path(service, "/Dc/2/Voltage")
-        self._add_value_path(service, "/Dc/2/Current")
-        self._add_value_path(service, "/Dc/2/Power")
+        for path in CHARGER_DYNAMIC_PATHS:
+            self._add_value_path(service, path)
         return service
 
     def _check_connected_timeouts(self) -> bool:
@@ -195,17 +192,23 @@ class VenusDbusBridge:
         timeout = max(1, int(self.config.venus_dbus.connected_timeout_seconds))
         for address, service in self.services_by_address.items():
             last_seen = self.last_seen_by_address.get(address)
-            if last_seen is None or now - last_seen > timeout:
-                if service["/Connected"] != 0:
-                    logger.warning("No BLE advertisement from %s for %ss; marking disconnected", address, timeout)
-                    for path in self.value_paths_by_service.get(id(service), []):
-                        service[path] = None
+            if last_seen is None or now - last_seen < timeout:
+                continue
+            logger.warning("No BLE advertisement from %s for %ss; marking disconnected", address, timeout)
+            value_paths = self.value_paths_by_service[id(service)]
+            if service["/DeviceType"] == "charger":
+                with service as updates:
+                    for path in value_paths:
+                        updates[path] = None
+                    updates["/Connected"] = 0
+            else:
+                for path in value_paths:
+                    service[path] = None
                 service["/Connected"] = 0
+            del self.last_seen_by_address[address]
         return True
 
     def _update_battery_service(self, address: str, service: Any, flat: dict[str, Any], rssi: Optional[int]) -> bool:
-        self.last_seen_by_address[address] = time.monotonic()
-
         device_type = service["/DeviceType"]
         logger.debug("D-Bus update target device_type=%s address=%s", device_type, address)
         if device_type == "orion_xs":
@@ -213,11 +216,15 @@ class VenusDbusBridge:
         elif device_type == "solarcharger":
             self._update_solar_charger_service(service, flat)
         elif device_type == "charger":
-            self._update_ac_charger_service(service, flat)
+            with service as updates:
+                self._update_ac_charger_service(updates, flat)
+                updates["/Connected"] = 1
         else:
             self._update_battery_monitor_service(service, flat)
 
-        service["/Connected"] = 1
+        if device_type != "charger":
+            service["/Connected"] = 1
+        self.last_seen_by_address[address] = time.monotonic()
         return False
 
     def _update_battery_monitor_service(self, service: Any, flat: dict[str, Any]) -> None:
@@ -282,46 +289,30 @@ class VenusDbusBridge:
 
 
     def _update_ac_charger_service(self, service: Any, flat: dict[str, Any]) -> None:
-        state = flat.get("charge_state") or flat.get("device_state")
-        error = flat.get("charger_error")
-        temperature = _first_number(flat, "temperature")
+        state = flat.get("charge_state", flat.get("device_state"))
+        charger_temperature = _first_number(flat, "temperature")
         ac_current = _first_number(flat, "ac_current")
+        service["/State"] = _state_to_dbus_value(state)
+        service["/ErrorCode"] = _error_to_dbus_value(flat.get("charger_error"))
+        # La temperatura del caricatore non è la temperatura della batteria.
+        service["/Temperature"] = round(charger_temperature, 2) if charger_temperature is not None else None
+        ac_current = round(ac_current, 3) if ac_current is not None else None
+        service["/Ac/In/1/Current"] = ac_current
+        service["/Ac/In/L1/I"] = ac_current
 
-        logger.info(
-            "SmartCharger values state=%s error=%s temperature=%s ac_current=%s",
-            state,
-            error,
-            temperature,
-            ac_current,
-        )
-
-        if state is not None:
-            service["/State"] = _state_to_dbus_value(state)
-        if error is not None:
-            service["/ErrorCode"] = _error_to_dbus_value(error)
-        if temperature is not None:
-            service["/Temperature"] = round(temperature, 2)
-        if ac_current is not None:
-            service["/Ac/In/1/Current"] = round(ac_current, 3)
-
-        outputs = 0
-        for index in range(3):
-            output_number = index + 1
+        observed_output_count = None
+        for output_index in range(CHARGER_OUTPUT_COUNT):
+            output_number = output_index + 1
             voltage = _first_number(flat, f"output_voltage{output_number}")
             current = _first_number(flat, f"output_current{output_number}")
-            base_path = f"/Dc/{index}"
-            if voltage is not None:
-                service[f"{base_path}/Voltage"] = round(voltage, 3)
-                outputs = output_number
-            if current is not None:
-                service[f"{base_path}/Current"] = round(current, 3)
-            if voltage is not None and current is not None:
-                service[f"{base_path}/Power"] = round(voltage * current, 3)
-
-        # Single-output chargers report outputs 2 and 3 as "not available", so
-        # count the outputs that actually carry a voltage.
-        if outputs and service["/NrOfOutputs"] != outputs:
-            service["/NrOfOutputs"] = outputs
+            base_path = f"/Dc/{output_index}"
+            service[f"{base_path}/Voltage"] = round(voltage, 3) if voltage is not None else None
+            service[f"{base_path}/Current"] = round(current, 3) if current is not None else None
+            power = voltage * current if voltage is not None and current is not None else None
+            service[f"{base_path}/Power"] = round(power, 3) if power is not None else None
+            if voltage is not None or current is not None:
+                observed_output_count = output_number
+        service["/NrOfOutputs"] = observed_output_count
 
 
     def _update_orion_xs_service(self, service: Any, flat: dict[str, Any]) -> None:
