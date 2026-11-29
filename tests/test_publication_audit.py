@@ -5,10 +5,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from audit_publication import Audit, AuditError, run
+import audit_publication as audit_policy
 
 
 class PublicationAuditTest(unittest.TestCase):
@@ -79,3 +81,26 @@ class PublicationAuditTest(unittest.TestCase):
             run(self.repo, refs=["refs/heads/missing"])
         with self.assertRaises(OSError):
             run(self.repo, staged=True, executable=str(self.repo / "absent-scanner"))
+
+    def test_historical_exception_cannot_hide_an_address_outside_that_commit(self):
+        synthetic_address = b".".join(str(octet).encode() for octet in (10, 90, 80, 70))
+        readme = self.repo / "README.md"
+        readme.write_bytes(b"scp -r . root@" + synthetic_address + b":/data/victron-ble-dbus\n")
+        self.git("add", "README.md")
+        self.git("commit", "-qm", "Synthetic historical README")
+        historical_commit = self.git("rev-parse", "HEAD").strip().decode()
+        historical_blob = self.git("rev-parse", "HEAD:README.md").strip().decode()
+        legacy_context = {historical_blob: (b"README.md", {historical_commit})}
+        with patch.object(audit_policy, "LEGACY_SCP_ADDRESS", synthetic_address), patch.object(
+            audit_policy, "LEGACY_README_CONTEXTS", legacy_context
+        ):
+            historical_audit = Audit(self.repo)
+            historical_audit.history(["refs/heads/main"])
+            self.assertFalse(historical_audit.findings)
+            historical_audit.worktree()
+            self.assertIn("IP fuori dagli esempi consentiti", historical_audit.findings)
+
+            self.git("commit", "--allow-empty", "-qm", "Synthetic later reuse of the same blob")
+            later_audit = Audit(self.repo)
+            later_audit.history(["refs/heads/main"])
+            self.assertIn("IP fuori dagli esempi consentiti", later_audit.findings)
