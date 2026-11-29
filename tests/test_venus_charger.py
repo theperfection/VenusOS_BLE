@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, patch
 
 from victron_ble_mqtt_gateway.bluez_scanner import BluezVictronScanner, VICTRON_COMPANY_ID
@@ -111,6 +112,30 @@ class ChargerBridgeTest(unittest.TestCase):
         self.assertEqual(self.service["/Connected"], 1)
         self.assertEqual(self.service["/State"], 246)
         self.assertEqual(self.service["/Dc/0/Power"], 43.2)
+
+    def test_timeout_preserves_fork_invalidation_for_other_device_types(self):
+        examples = {
+            "battery": ({"voltage": 12.5, "current": 1.0}, "/Dc/0/Current"),
+            "smartsolar": ({"battery_voltage": 12.5, "battery_charging_current": 2.0}, "/Dc/0/Current"),
+            "orion_xs": ({"input_voltage": 12.5, "input_current": 3.0}, "/Dc/In/I"),
+        }
+        for device_type, (readings, measured_path) in examples.items():
+            with self.subTest(device_type=device_type):
+                device = replace(self.config.devices[0], device_type=device_type)
+                bridge = VenusDbusBridge(replace(self.config, devices=[device]))
+                bridge.GLib, bridge.dbus = Mock(), Mock()
+                bridge.VeDbusService = FakeService
+                with patch.object(bridge, "_load_venus_modules"):
+                    bridge.connect()
+                self.addCleanup(bridge.close)
+                service = bridge.services_by_address[self.address]
+                with patch("victron_ble_mqtt_gateway.venus_dbus.time.monotonic", return_value=100):
+                    bridge.publish_reading(self.address, None, None, readings)
+                self.assertIsNotNone(service[measured_path])
+                with patch("victron_ble_mqtt_gateway.venus_dbus.time.monotonic", return_value=110):
+                    bridge._check_connected_timeouts()
+                self.assertEqual(service["/Connected"], 0)
+                self.assertIsNone(service[measured_path])
 
 
 class BluezScannerTest(unittest.TestCase):
