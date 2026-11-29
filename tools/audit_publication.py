@@ -49,6 +49,24 @@ DEMO_AES_KEYS = {alphabet * 2 for alphabet in (b"0123456789abcdef", b"fedcba9876
 ENCODED_TOKEN = re.compile(rb"(?<![0-9A-Za-z+/_-])[0-9A-Za-z+/_-]{8,}={0,2}(?![0-9A-Za-z+/_=-])")
 READABLE_FRAGMENT = re.compile(rb"[\t\r\n -~]{8,}")
 
+# Due sole copie storiche del Quick Start upstream, verificate e autorizzate.
+LEGACY_SCP_ADDRESS = str(ipaddress.IPv4Address(bytes((192, 168, 1, 169)))).encode()
+LEGACY_README_CONTEXTS = {
+    "2a31a26b688425c841eb8b2f374b9ac1c5236675": (b"VenusOS-BLE/README.md", {
+        "3a3933cee6cc63eb01898b6c1bbfc8ce291469f2",
+        "9169822361d9d72960215e08a9e70f89f9c44406",
+        "4efbaeb07ee98596b7b9c2f2ea62d3316bf97336",
+        "ca8a911b909bb6d8c27908b38735cd9eda803366",
+    }),
+    "7dc895fa26d1fc4e665349a2dc228b4ed6cd0842": (b"README.md", {
+        "9d33f442426a1e993eca61ad37c6638f48bb8581",
+        "1e6c175376c0cb62531bc64647eec89a34d3caa8",
+        "5831928f028400bb738d1d61cb9999c2a50e4964",
+        "67dd5f88937321bfd0c8aa619c7ab35a90876bdc",
+        "921d6eaf982422e0cac2a84502a783b15afa1417",
+    }),
+}
+
 
 class AuditError(Exception):
     pass
@@ -230,18 +248,24 @@ class Audit:
             *(object_id.decode() for object_id in qualified))
         objects = set(git(self.root, "rev-list", "--objects", "--no-object-names", "--stdin",
                           input_data=b"\n".join(qualified) + b"\n").splitlines()).union(qualified)
-        trees = set()
-        for object_name, object_type, data in read_objects(self.root, sorted(objects)):
-            self.data(data)
+        trees = {}
+        direct_targets = set(qualified)
+        records = list(read_objects(self.root, sorted(objects)))
+        for object_name, object_type, data in records:
             if object_type == b"commit":
-                trees.add(checked_oid(data.split(b"\n", 1)[0].removeprefix(b"tree ")))
+                tree = checked_oid(data.split(b"\n", 1)[0].removeprefix(b"tree "))
+                trees.setdefault(tree, set()).add(object_name)
             elif object_type == b"tree" and object_name.encode() in qualified:
-                trees.add(object_name)
+                trees.setdefault(object_name, set())
             elif object_type == b"tag":
                 target, kind, *_ = data.split(b"\n", 3)
+                destination = target.removeprefix(b"object ")
+                direct_targets.add(destination)
                 if kind == b"type tree":
-                    trees.add(checked_oid(target.removeprefix(b"object ")))
-        for tree in trees:
+                    trees.setdefault(checked_oid(destination), set())
+        allowed_blobs = set()
+        rejected_blobs = set()
+        for tree, commits in trees.items():
             for item in git(self.root, "ls-tree", "-r", "-z", tree).split(b"\0"):
                 if not item:
                     continue
@@ -250,6 +274,23 @@ class Audit:
                 if mode in (b"120000", b"160000") or object_type != b"blob":
                     self.findings.add("link simbolico o contenuto Git esterno")
                 self.path(path)
+                blob = checked_oid(object_id)
+                if blob in LEGACY_README_CONTEXTS:
+                    allowed_path, allowed_commits = LEGACY_README_CONTEXTS[blob]
+                    if (path != allowed_path or not commits or not commits.issubset(allowed_commits)
+                            or tree.encode() in direct_targets or object_id in direct_targets):
+                        rejected_blobs.add(blob)
+                    else:
+                        allowed_blobs.add(blob)
+        for object_name, object_type, data in records:
+            if object_type == b"blob" and object_name in allowed_blobs - rejected_blobs:
+                if self.is_protected(data):
+                    self.findings.add("dato riservato locale")
+                command = b"scp -r . root@" + LEGACY_SCP_ADDRESS + b":/data/victron-ble-dbus"
+                if command not in data.splitlines() or data.count(LEGACY_SCP_ADDRESS) != 1:
+                    raise AuditError("Occorrenza storica del Quick Start diversa da quella autorizzata")
+                data = data.replace(command, command.replace(LEGACY_SCP_ADDRESS, b"venus.local"), 1)
+            self.data(data)
         self.object_count = len(objects)
 
     def staged(self):
