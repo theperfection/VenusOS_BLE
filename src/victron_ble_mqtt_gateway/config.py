@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Union
 
@@ -59,8 +59,9 @@ class DeviceConfig:
     id: str
     name: str
     address: str
-    advertisement_key: str
+    advertisement_key: str = field(repr=False)
     device_type: str = "battery"
+    serial: str = ""
 
     @property
     def normalized_address(self) -> str:
@@ -141,6 +142,7 @@ def _parse_device(raw: dict[str, Any]) -> DeviceConfig:
         address=str(raw["address"]).strip(),
         advertisement_key=key,
         device_type=str(raw.get("device_type", "battery")).strip().lower(),
+        serial=str(raw.get("serial", "")).strip(),
     )
 
 

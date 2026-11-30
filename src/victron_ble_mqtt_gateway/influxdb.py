@@ -6,7 +6,7 @@ from typing import Any, Optional
 from influxdb_client import InfluxDBClient, Point, WritePrecision
 from influxdb_client.client.write_api import SYNCHRONOUS
 
-from .config import AppConfig, DeviceConfig
+from .config import AppConfig
 from .topics import clean_topic_part, flatten_payload
 
 logger = logging.getLogger(__name__)
