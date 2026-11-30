@@ -1,6 +1,6 @@
 # Victron BLE D-Bus Gateway
 
-Python gateway for Victron Energy Instant Readout BLE advertisements.
+Community-maintained Python gateway for Victron Energy Instant Readout BLE advertisements.
 
 It listens for encrypted Victron BLE advertisements, decrypts them locally using the configured advertisement keys, and publishes the decoded values as native Venus OS D-Bus services. MQTT and InfluxDB outputs are still available, but the main target is now Venus OS: the devices can appear in the Venus GUI and can be forwarded naturally by the Victron stack.
 
@@ -302,3 +302,7 @@ An announcement can refresh device availability even when its measurements are i
 ### Bus name already exists
 
 Stop any previous foreground run with Ctrl+C or send SIGTERM to its process. To stop the supervised instance, use `svc -d /service/victron-ble-dbus`.
+
+## Project maintenance
+
+See the [changelog](CHANGELOG.md), [contribution guide](CONTRIBUTING.md), [security policy](SECURITY.md) and [release policy](docs/RELEASE_POLICY.md).
