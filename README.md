@@ -24,7 +24,9 @@ The table documents the inherited fixes. [Project status](docs/PROJECT_STATUS.md
 
 ## Current Status
 
-Tested on Venus OS 3.70/3.73/3.80-class Raspberry Pi installations with Python 3.12 and no `pip` requirement for the Venus D-Bus path.
+BlueZ and HCI passed short hardware tests with a Blue Smart IP22 12/30 on Cerbo GX running Venus OS 3.85, ARMv7l and Python 3.12.15. Both backends decoded and published telemetry to D-Bus. SystemCalc counted the charger's DC power once, and rollback restored valid readings on the original BlueZ installation. The [project status](docs/PROJECT_STATUS.md#validation-status) lists the remaining hardware tests.
+
+Earlier Raspberry Pi tests covered Venus OS 3.70/3.73/3.80-class installations with Python 3.12. The Venus D-Bus path does not require `pip`.
 
 Supported D-Bus device mappings:
 
@@ -40,6 +42,7 @@ Other Victron Instant Readout payloads may already parse via the vendored `victr
 
 ## Hardware Target
 
+- Cerbo GX, verified on Venus OS 3.85 with ARMv7l
 - Raspberry Pi running Venus OS, tested with Raspberry Pi 3B+
 - Raspberry Pi Zero 2 W / 3 / 4 / 5 running regular Linux
 - Any Linux host with BlueZ and Bluetooth LE support
@@ -131,7 +134,9 @@ backend = "hci"
 adapter = "auto"
 ```
 
-HCI listens to advertising reports from a scan already running on that controller. On Venus OS the native `dbus-ble-sensors` service can supply the scan when Bluetooth sensors are enabled. The listener needs PyGObject/GLib and the process needs permission to receive raw LE Meta events (normally `CAP_NET_RAW` on Linux). `auto` opens one controller, trying available indexes in ascending order. Set `adapter = "hci0"` or another controller name to pin the receiver to the controller used by the scanner. With the native BlueZ backend, the default Venus controller is `hci0`.
+HCI requires an external scan running on the same controller. On Cerbo GX, native `dbus-ble-sensors` supplied the scan with **Bluetooth Sensors** enabled and **Continuous scanning** disabled. Verify that the scan delivers LE advertising reports while the gateway is stopped. BlueZ's `Discovering` property reflects BlueZ-managed discovery and cannot establish whether the controller is receiving reports. [Enable and verify native Bluetooth scanning](docs/VENUS_OS.md#enable-and-verify-native-bluetooth-scanning).
+
+The listener needs PyGObject/GLib and the process needs permission to receive raw LE Meta events (normally `CAP_NET_RAW` on Linux). `auto` opens one controller, trying available indexes in ascending order. Set `adapter = "hci0"` or another controller name to pin the receiver to the controller used by the scanner. With the native BlueZ backend, the default Venus controller is `hci0`.
 
 When the scan stops, HCI waits for traffic to resume and D-Bus measurements expire normally. To roll back, set `backend = "bluez"` or remove the entire `[bluetooth]` section, then restart the gateway. See the [Venus OS deployment guide](docs/VENUS_OS.md) for scan ownership and rollback details.
 

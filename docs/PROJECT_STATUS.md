@@ -14,7 +14,18 @@
 
 ## Validation Status
 
-The previous installation on Cerbo GX was verified on hardware by the local session. The revision reconciled with Dewieinns and the new Bluetooth branches have Cloud test results. The performance of the raw HCI socket, native scan reuse and BMS coexistence on Cerbo GX await local hardware validation. See the [technical report](BLUETOOTH_REPORT.md).
+BlueZ passed on `bfc3efd` and `26e258a`. HCI passed on `26e258a` with the native Bluetooth Sensors scan running on the same controller and Continuous scanning disabled. The test used a Blue Smart IP22 12/30 on Cerbo GX with Venus OS 3.85, ARMv7l, kernel 6.12.90-venus-6 and Python 3.12.15. ARMv7l reception through the raw socket and LE Meta filter was verified.
+
+A passive observer captured LE reports on `hci0` while the gateway was stopped. Both backends published one charger service and SystemCalc counted its DC contribution once. Rollback restored the original BlueZ revision, settings and valid telemetry. BlueZ remains the default backend. The [technical report](BLUETOOTH_REPORT.md#collaudo-hardware-su-cerbo-gx) records the resource measurements and the limits of the short, sequential comparison.
+
+### Pending hardware validation
+
+- Coexistence with active BLE BMS drivers and GATT connections, including reconnects.
+- Long-duration operation.
+- Telemetry expiry and recovery after real radio or scanner loss.
+- Persistence across a Cerbo reboot.
+- Recovery from `NotReady` on real hardware.
+- Visual GUI v2 validation and verification of individual VRM attributes on the candidate revisions. The VRM logger contacted the server with an empty queue during the test.
 
 ## Supported Device Classes
 

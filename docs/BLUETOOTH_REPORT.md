@@ -2,7 +2,7 @@
 
 ## Punto di partenza e perimetro
 
-Il lavoro parte da `7f35006a06c502802758b76f8d6d31144294c9dd` su `fix/reliability`. La piattaforma di destinazione è Cerbo GX con Venus OS 3.85, ARMv7l, Python 3.12.15, BlueZ 5.72, GLib, D-Bus e daemontools. La sessione locale ha verificato una precedente installazione con il Blue Smart IP22 12/30, compresi GUI v2, VRM, bilancio DC, scadenza e recupero delle misure, gestione del servizio e installer. La revisione riconciliata con Dewieinns e i commit di questo rapporto hanno verifiche Cloud. Il collaudo locale delle nuove revisioni è pendente. Il checkout iniziale non conteneva un documento di passaggio delle consegne separato.
+Il lavoro parte da `7f35006a06c502802758b76f8d6d31144294c9dd` su `fix/reliability`. La piattaforma di destinazione è Cerbo GX con Venus OS 3.85, ARMv7l, Python 3.12.15, BlueZ 5.72, GLib, D-Bus e daemontools. La sessione locale ha verificato una precedente installazione con il Blue Smart IP22 12/30, compresi GUI v2, VRM, bilancio DC, scadenza e recupero delle misure, gestione del servizio e installer. Le revisioni candidate hanno superato le prove Cloud e un collaudo hardware breve su Cerbo GX per entrambi i backend. Le verifiche della precedente installazione e quelle delle revisioni candidate hanno perimetri distinti.
 
 ## Architetture Bluetooth
 
@@ -18,7 +18,7 @@ Il lavoro parte da `7f35006a06c502802758b76f8d6d31144294c9dd` su `fix/reliabilit
 
 ### Scansione nativa Victron e convivenza
 
-La revisione pubblica di `dbus-ble-sensors` esaminata è `b2d17e7` (v0.37). Usa socket HCI, gestisce l'elenco dei controller e configura scansione LE passiva con finestra di 15 unità da 0,625 ms. L'intervallo vale 90 unità, oppure 15 con `ContinuousScan`. Prova l'indirizzo locale random e ripiega su quello pubblico. Abilita la scansione senza filtro duplicati e la riabilita periodicamente ogni dieci secondi. Il comportamento effettivo della versione 3.85 sul Cerbo deve essere verificato dalla sessione locale. Il sorgente pubblico consultato non identifica da solo il binario installato. [Sorgente Victron `ble-scan.c`](https://github.com/victronenergy/dbus-ble-sensors/blob/b2d17e762f9ebdd246f1328260b0acc950ca49c0/src/ble-scan.c)
+La revisione pubblica di `dbus-ble-sensors` esaminata è `b2d17e7` (v0.37). Usa socket HCI, gestisce l'elenco dei controller e configura scansione LE passiva con finestra di 15 unità da 0,625 ms. L'intervallo vale 90 unità, oppure 15 con `ContinuousScan`. Prova l'indirizzo locale random e ripiega su quello pubblico. Abilita la scansione senza filtro duplicati e la riabilita periodicamente ogni dieci secondi. Sul Cerbo con Venus OS 3.85 è stata verificata la ricezione sul controller aperto dal servizio nativo con scansione continua disattivata. I parametri del sorgente pubblico si riferiscono alla revisione esaminata. [Sorgente Victron `ble-scan.c`](https://github.com/victronenergy/dbus-ble-sensors/blob/b2d17e762f9ebdd246f1328260b0acc950ca49c0/src/ble-scan.c)
 
 L'issue Victron #12 descrive collisioni in cui i comandi HCI raw del servizio nativo e la discovery D-Bus osservano stati diversi. La PR #13, aperta al momento dell'analisi, riguarda controller Bluetooth 5 che rifiutano procedure extended quando è già stata configurata una scansione legacy. Il supporto ai report extended del ricevitore non risolve quella collisione. La compatibilità con il BMS va verificata con gli adattatori e i driver effettivi, in particolare durante riconnessioni GATT. [dbus-ble-sensors #12](https://github.com/victronenergy/dbus-ble-sensors/issues/12) · [dbus-ble-sensors #13](https://github.com/victronenergy/dbus-ble-sensors/pull/13) · [Venus #1597](https://github.com/victronenergy/venus/issues/1597)
 
@@ -73,7 +73,7 @@ L'opzione `--bluez-only` esegue solo BlueZ. La fixture Cloud originaria girava s
 
 ### Audit di pubblicazione
 
-L'audit integrale ha superato Gitleaks 8.30.1, controllato la raggiungibilità e ispezionato il checkout di un clone completo, con le ref `refs/heads/fix/reliability` e `refs/heads/feature/hci-backend`. Sul commit funzionale HCI ha verificato 294 oggetti Git, 411 contenuti e 119 percorsi. Sono state usate la policy e le eccezioni preesistenti. Prima di pubblicare, ripetere l'audit sulle punte esatte candidate dopo ogni modifica e completare l'audit privato locale. Il risultato dell'audit pubblico non autorizza la pubblicazione. Nessuna operazione è stata eseguita sul Cerbo.
+L'audit integrale ha superato Gitleaks 8.30.1, controllato la raggiungibilità e ispezionato il checkout di un clone completo, con le ref `refs/heads/fix/reliability` e `refs/heads/feature/hci-backend`. Sul commit funzionale HCI ha verificato 294 oggetti Git, 411 contenuti e 119 percorsi. Sono state usate la policy e le eccezioni preesistenti. Prima di pubblicare, ripetere l'audit sulle punte esatte candidate dopo ogni modifica e completare l'audit privato locale. Il risultato dell'audit pubblico non autorizza la pubblicazione. Le operazioni sul Cerbo sono state svolte nella sessione locale.
 
 ## Configurazione e rollback
 
@@ -89,24 +89,64 @@ adapter = "auto"
 
 Per ripristinare BlueZ, fermare il gateway con `svc -d /service/victron-ble-dbus`, impostare `backend = "bluez"` o rimuovere la sezione e riavviare con `svc -u /service/victron-ble-dbus`. Se il rollback richiede il codice precedente, sostituirlo a servizio fermo usando la revisione verificata localmente. Al riavvio controllare `/Connected` e valori aggiornati.
 
-## Limiti e collaudo hardware per Codex locale
+## Collaudo hardware su Cerbo GX
 
-I report extended completi sono supportati. Il gateway scarta le sequenze frammentate osservate e non ricompone i segmenti. Con un controller che filtra duplicati, la disponibilità riflette gli annunci effettivamente consegnati. Il formato Instant Readout usa AES-CTR con un byte di controllo della chiave, secondo il parser esistente. Il test Cloud non esercita l'ABI sul kernel del Cerbo, le autorizzazioni del supervisore, i parametri radio, la concorrenza GATT, l'aggregazione SystemCalc o VRM.
+La sessione locale ha verificato ricezione, decodifica e pubblicazione D-Bus per il Blue Smart IP22 12/30 su Venus OS 3.85, ARMv7l, kernel 6.12.90-venus-6 e Python 3.12.15. BlueZ ha superato le prove su `bfc3efd66538d8005a88049ae1cb70f799168c77` e `26e258a3a1d92130a58ebd803c5e6874a59970bc`. Su `26e258a3a1d92130a58ebd803c5e6874a59970bc` HCI ha superato le prove con scansione nativa sullo stesso controller, compresa l'apertura del socket raw e l'installazione del filtro LE Meta sull'ABI ARMv7l. La fonte è il rapporto anonimizzato della sessione locale.
 
-1. Annotare la revisione installata già validata, gli SHA delle revisioni candidate, firmware, kernel, BlueZ, Python e controller, mantenendo identificativi e configurazione operativa nella sessione locale. Preparare il rollback prima dell'installazione.
-2. Collaudare `fix/reliability` con la configurazione esistente. Verificare avvio normale, ripresa dopo indisponibilità transitoria, stop con `svc -d`, riavvio con `svc -t` e ripartenza dopo reboot. Provare l'indisponibilità del controller in una finestra autorizzata o su un adattatore di prova, senza interrompere i BMS in esercizio.
-3. Collaudare HCI con `dbus-ble-sensors` attivo. Verificare indice e autorizzazioni, ricezione con l'IP22 12/30 e funzionamento dei sensori nativi. Con più adattatori verificare selezione esplicita, rimozione e ritorno di un dongle di prova. Se disponibile, verificare entrambe le famiglie di report su controller adatti.
-4. Su un controller o in una finestra di prova, osservare assenza di scansione, scadenza dei valori e ritorno automatico della telemetria riattivando lo scanner esterno. Osservare separatamente perdita del solo IP22 e annunci identici per più di un intervallo di timeout.
-5. Con lo stesso controller verificare i BMS con monitoraggio attivo e nelle fasi di connessione e riconnessione GATT. Confrontare errori e continuità con una sessione di riferimento. Controllare che fermare il gateway HCI non interrompa i sensori nativi o i BMS e che nessun comando controller provenga dal gateway.
-6. Confrontare D-Bus, GUI v2, SystemCalc e VRM durante carica, riposo, assenza di annunci e recupero. Verificare una sola sorgente per l'IP22, il contributo DC atteso e i tipi numerici, compresi zero, valori invalidi e potenza calcolata per uscita.
-7. Provare il ritorno a BlueZ. Registrare l'esito per ciascuna revisione, aggiornando il riferimento stabile solo dopo esito hardware positivo e autorizzazione locale.
+### Prima sessione con Sensori Bluetooth disattivati
+
+La discovery avviata dal gateway in modalità BlueZ forniva la scansione. Con il gateway fermo e il controller alimentato, l'osservatore passivo ha contato zero annunci in 14 s. HCI avviato senza una scansione esterna ha contato zero annunci, ha segnalato il silenzio ed è rimasto disconnesso con misure dinamiche invalide. In 38 s di osservazione passiva di HCI non sono stati osservati comandi HCI, richieste di discovery, connessioni GATT o scritture ATT. Il riavvio del gateway sotto supervisione ha riaperto il socket senza avviare discovery. Con BlueZ, il riavvio del candidato affidabilità ha ripristinato la telemetria in circa 4,15 s e il ritorno da HCI senza scansione a BlueZ in circa 8,1 s.
+
+| Configurazione | Durata (s) | Annunci validi (totale / min) | Intervallo medio / mediano / massimo (s) | Eventi misure D-Bus | CPU gateway media / picco (% di un core) | RSS media / picco (KiB) | PSS media / picco (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline BlueZ | 68,15 | 6 / 5,28 | 11,06 / 11,19 / 14,63 | 2 | 0,160 / 1,002 | 26.544 / 26.544 | 13.794 / 13.831 |
+| Affidabilità BlueZ | 68,20 | 6 / 5,28 | 11,03 / 10,98 / 12,90 | 0 | 0,147 / 1,004 | 26.235 / 26.236 | 13.721 / 13.741 |
+| HCI senza scansione | 68,16 | 0 / 0 | — | 0 | 0,044 / 1,000 | 24.500 / 24.504 | 12.413 / 12.431 |
+| Candidato HCI in modalità BlueZ | 40,14 | 4 / 5,98 | 10,16 / 9,93 / 11,01 | 0 | 0,175 / 1,003 | 26.288 / 26.288 | 13.798 / 13.799 |
+
+La CPU complessiva media / picco nelle quattro finestre è stata rispettivamente 8,91 / 34,50%, 19,63 / 63,92%, 7,81 / 25,87% e 9,13 / 20,60%. La RAM totale media / picco era rispettivamente 335.892 / 336.444, 338.981 / 347.436, 337.184 / 340.848 e 340.048 / 340.208 KiB. L'RSSI mediano delle finestre BlueZ era tra −36 e −34 dBm. Annunci differenti potevano contenere gli stessi valori decodificati. Nessuna coppia consecutiva era identica byte per byte.
+
+### Scansione nativa indipendente e confronto sulla stessa revisione
+
+Dopo aver attivato **Sensori Bluetooth** nel menu ufficiale e lasciato **Scansione continua** disattivata, il log di `dbus-ble-sensors` ha confermato l'apertura di `hci0`. A gateway fermo e senza scanner ausiliari, l'osservatore raw in sola ricezione ha visto 140 report LE in 38,02 s, dei quali 38 validi per il caricabatterie. BlueZ mostrava `Discovering=false`. Prima dell'abilitazione dei sensori, una finestra distinta di 30,18 s aveva mostrato zero report LE con `Discovering=true`. La seconda osservazione lascia aperta la causa del silenzio. `Discovering` descrive lo stato gestito da BlueZ e da solo non stabilisce se il controller stia ricevendo annunci. [Procedura per abilitare e verificare la scansione](VENUS_OS.md#enable-and-verify-native-bluetooth-scanning)
+
+| Backend | Durata (s) | Annunci validi (totale / min) | Intervallo medio / mediano / massimo (s) | Ripetizioni consecutive identiche | Eventi misure D-Bus |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HCI | 180,18 | 172 / 57,28 | 1,034 / 0,790 / 3,936 | 28 | 1 |
+| BlueZ | 180,15 | 231 / 76,94 | 0,782 / 0,162 / 10,048 | 147 | 1 |
+
+| Backend | CPU gateway media / picco (% di un core) | RSS media / picco (KiB) | PSS media / picco (KiB) | CPU sistema media / picco (%) | RAM sistema media / picco (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| HCI | 1,031 / 54,585 | 26.612 / 26.636 | 13.977 / 14.053 | 11,464 / 62,564 | 336.575 / 344.744 |
+| BlueZ | 1,650 / 62,545 | 26.174 / 26.188 | 13.720 / 13.803 | 12,706 / 48,958 | 336.184 / 338.316 |
+
+Il solo evento misure di ciascun backend è stato l'acquisizione iniziale. Il charger è rimasto connesso per il resto delle finestre, senza timeout o errori di decodifica osservati. L'osservatore raw ha contato 604 report LE nella finestra HCI e 1.656 nella finestra BlueZ. In quest'ultima, 245 report raw erano validi per il caricabatterie e il percorso D-Bus ne ha esposti 231. L'RSSI mediano era −38 dBm nella finestra HCI e −42 dBm nella finestra BlueZ.
+
+Le misure provengono da una finestra di circa tre minuti per backend, eseguite in sequenza su un solo Cerbo e un solo charger. Traffico radio, RSSI e carico di sistema differivano. La frequenza include le ripetizioni e dipende dal punto di osservazione. I picchi CPU comprendono l'avvio. HCI ha avuto CPU media inferiore e RSS e PSS medie superiori in queste finestre. Il campione non permette di stimare la variabilità tra sessioni né di concludere che un backend sia universalmente superiore. La finestra HCI senza scansione misura l'attesa. La prova in ricezione stabile non ha isolato l'effetto delle ripetizioni sul rinnovo del timeout.
+
+### SystemCalc, integrazioni e rollback
+
+Entrambi i backend hanno pubblicato un solo servizio charger con `DeviceInstance` invariata e senza un secondo servizio `dcsource`. Tensione, corrente, stato e codice errore erano disponibili. La potenza DC derivata coincideva con il contributo charger di SystemCalc, contato una volta. La misura AC e la temperatura erano indisponibili negli annunci osservati. Le misure inizialmente invalide sono diventate valide alla ricezione degli annunci.
+
+Il logger VRM ha contattato il server con errore 0 e coda vuota. GUI v2, servizio BMS CAN e processi Bluetooth sono rimasti attivi nella sessione supplementare. La verifica visiva di GUI v2, i singoli attributi VRM e la convivenza con BMS BLE e GATT restano prove distinte.
+
+Il rollback ha ripristinato la revisione BlueZ originale, configurazione e permessi, con telemetria valida. L'hook di avvio è stato preservato. Sensori Bluetooth e Scansione continua sono tornati alle impostazioni iniziali disattivate. Durante il rollback non sono stati eseguiti riavvii del Cerbo o di BlueZ né reset del controller.
+
+## Verifiche hardware pendenti
+
+- Convivenza con BMS BLE operativi, comprese connessioni e riconnessioni GATT sullo stesso controller.
+- Collaudo di lunga durata, con confronto prestazionale ripetuto e carichi comparabili.
+- Scadenza e recupero dopo perdita radio reale o interruzione della scansione a telemetria già acquisita.
+- Persistenza dopo il riavvio del Cerbo.
+- Recupero da `NotReady` su hardware reale. Il recupero è stato verificato nella fixture Cloud.
+- Verifica visiva GUI v2 e dei singoli attributi VRM sulle revisioni candidate.
 
 ## Commit e revisione
 
 | Branch | Commit prodotti |
 | --- | --- |
 | `fix/reliability` | `9d60f7ea9859fbb9a2ebbf697324b8bd740b0ae8` — retry BlueZ e misure indisponibili. `bfc3efd66538d8005a88049ae1cb70f799168c77` — recupero del filtro anche dopo l'avvio. |
-| `feature/hci-backend` | `3683956cd4ee3f3dd0c8b9645d0f8e7068b28565` — backend HCI, decoder condiviso, compatibilità Linux, test e guide. Il commit successivo contiene questo rapporto. |
+| `feature/hci-backend` | `3683956cd4ee3f3dd0c8b9645d0f8e7068b28565` — backend HCI, decoder condiviso, compatibilità Linux, test e guide. `26e258a` — rapporto iniziale e revisione usata per provare entrambi i backend. |
 
 La prima PR può usare `main` del fork come base e `fix/reliability` come head. La descrizione deve distinguere il delta riconciliato già presente in `7f35006` dalle due correzioni aggiunte. Titolo proposto **Recover BlueZ discovery and expire unavailable Venus readings**. Allegare la riproduzione di `NotReady`, i test di scadenza e l'esito isolato D-Bus. Se serve esaminare solo i nuovi commit, l'intervallo locale `7f35006..fix/reliability` isola il delta.
 
