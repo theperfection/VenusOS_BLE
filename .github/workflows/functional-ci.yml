@@ -1,0 +1,60 @@
+name: Functional CI
+
+on:
+  push:
+    branches:
+      - maintenance/repository-organization
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'tools/**'
+      - 'venus-os/**'
+      - 'pyproject.toml'
+      - '.github/workflows/functional-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: src
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare isolated Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y dbus-daemon python3-dbus python3-gi python3-venv shellcheck
+          /usr/bin/python3 -m venv --system-site-packages "$RUNNER_TEMP/venus-venv"
+          "$RUNNER_TEMP/venus-venv/bin/python" -m pip install \
+            bleak==1.1.1 dbus-fast==5.2.0 coverage==7.10.7 cryptography==50.0.2 pytest==8.4.2 ruff==0.13.2
+          echo "$RUNNER_TEMP/venus-venv/bin" >> "$GITHUB_PATH"
+      - name: Python tests and coverage
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/venus-coverage
+        run: |
+          python -m coverage run --branch --source=src -m pytest -q -p no:cacheprovider
+          python -m coverage report | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Lint Python and service scripts
+        run: |
+          ruff check --no-cache --target-version py312 src tests tools
+          shellcheck -s sh venus-os/install-service.sh venus-os/service/run venus-os/service/log/run
+      - name: Verify pinned velib_python and exercise an isolated D-Bus session
+        run: |
+          velib_commit=f8718efb3927dd1490c995d49ca94827269907c2
+          archive="$RUNNER_TEMP/velib.tar.gz"
+          velib_path="$RUNNER_TEMP/velib"
+          curl --proto '=https' --proto-redir '=https' -fsSL \
+            "https://codeload.github.com/victronenergy/velib_python/tar.gz/$velib_commit" -o "$archive"
+          echo "ad7a822686e574b1fa55f5a53ca8390b5fedd7bd52f6f18ee06d5a72cf74606f  $archive" | sha256sum --check
+          mkdir -p "$velib_path"
+          tar -xzf "$archive" -C "$velib_path" --strip-components=1
+          timeout 45 dbus-run-session -- python -B tests/integration_bluetooth.py "$velib_path"
