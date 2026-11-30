@@ -126,7 +126,9 @@ Aliases accepted by the code include `dcdc`, `dc_dc`, `solar_charger`, `solarcha
 
 ### Bluetooth backend
 
-Existing configurations use BlueZ. To select the passive Linux HCI receiver, add:
+Existing configurations use BlueZ. BlueZ is the chosen Bluetooth stack for the Cerbo GX deployment with BLE BMS, and reliability is the active review path. Passive HCI development is on hold. The configuration below documents the retained trial backend. [BlueZ operating architecture](docs/BLUEZ_ARCHITECTURE.md)
+
+The passive Linux HCI receiver can be selected with:
 
 ```toml
 [bluetooth]

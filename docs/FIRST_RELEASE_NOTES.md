@@ -1,12 +1,12 @@
 # Draft notes for the first VenusOS_BLE fork release
 
-Version and release date are pending release review. This is a community fork, with gateway and Venus mapping work originating in MK4001 and fixes inherited through Dewieinns. The vendored parser originates in `keshavdv/victron-ble`. [Upstream attribution](../README.md#about-this-fork)
+Version and release date are pending release review. BlueZ reliability is the active release path. Passive HCI remains on hold as a preserved trial branch. [Operating architecture](BLUEZ_ARCHITECTURE.md) This is a community fork, with gateway and Venus mapping work originating in MK4001 and fixes inherited through Dewieinns. The vendored parser originates in `keshavdv/victron-ble`. [Upstream attribution](../README.md#about-this-fork)
 
 ## Changes
 
 - Venus BlueZ discovery and filtering automatically retry transient failures. BlueZ remains the default.
 - Missing measurement fields and stale readings are invalidated. Valid repeated announcements refresh availability. Each charger publishes a single contribution to the Venus DC power balance.
-- Optional passive HCI receives complete legacy and extended LE reports. It uses the same Instant Readout decoder and requires an external scan on the same controller. Native Bluetooth Sensors supplied that scan on the tested Cerbo with Continuous scanning off.
+- The preserved HCI trial backend receives complete legacy and extended LE reports. It uses the same Instant Readout decoder and requires an external scan on the same controller. Native Bluetooth Sensors supplied that scan on the tested Cerbo with Continuous scanning off.
 - Inherited installer and supervision fixes cover boot-hook repair, service registration and graceful stops. [Changelog](../CHANGELOG.md)
 
 ## Devices and requirements
@@ -21,4 +21,4 @@ HCI needs a working external scan. Extended fragments are discarded. The short s
 
 ## Install and roll back
 
-Follow the Venus deployment guide for the existing supervised service. Start with the default BlueZ configuration. To test HCI, enable and verify an external scan, choose the same controller in the gateway, and check for fresh D-Bus readings. To return to BlueZ, stop the gateway, remove the optional Bluetooth section or select `backend = "bluez"`, and restart. Restore the previous tested revision and private configuration if rolling back the code. [Deployment and rollback](VENUS_OS.md)
+Follow the Venus deployment guide for the existing supervised service. Use the default BlueZ configuration. To roll back, stop the gateway, restore the previous tested revision and private configuration, restart, and check for fresh D-Bus readings. [Deployment and rollback](VENUS_OS.md)

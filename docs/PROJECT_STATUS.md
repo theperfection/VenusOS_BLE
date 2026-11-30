@@ -18,9 +18,11 @@ BlueZ passed on `bfc3efd` and `26e258a`. HCI passed on `26e258a` with the native
 
 A passive observer captured LE reports on `hci0` while the gateway was stopped. Both backends published one charger service and SystemCalc counted its DC contribution once. Rollback restored the original BlueZ revision, settings and valid telemetry. BlueZ remains the default backend. The [technical report](BLUETOOTH_REPORT.md#collaudo-hardware-su-cerbo-gx) records the resource measurements and the limits of the short, sequential comparison.
 
+The operating architecture uses BlueZ for both Victron advertising and BMS GATT. Short follow-up trials exercised the two gateway candidates with an active Humsienk BMS. Reliability is the active review path, while HCI development and review are on hold. The pending candidate checks below are being pursued for BlueZ. [Architecture decision](BLUEZ_ARCHITECTURE.md)
+
 ### Pending hardware validation
 
-- Coexistence with active BLE BMS drivers and GATT connections, including reconnects.
+- Repeated BLE BMS GATT reconnects, gateway lifecycle checks and measured telemetry gaps after the short coexistence trials.
 - Long-duration operation.
 - Telemetry expiry and recovery after real radio or scanner loss.
 - Persistence across a Cerbo reboot.
