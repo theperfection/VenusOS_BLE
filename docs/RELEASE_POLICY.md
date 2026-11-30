@@ -6,6 +6,12 @@ The two VenusOS_BLE upstreams had no Git tags or GitHub Releases at the reposito
 
 Annotated `checkpoint/` tags record audit milestones independently of release versions. The reconciled checkpoint identifies the public starting baseline, the reliability checkpoint identifies the BlueZ candidate, and the HCI hardware checkpoint identifies the exact revision used for the short Cerbo trial. Checkpoint tags identify evidence attached to a revision and confer no release status. Preserve existing tags and use a new tag for each versioned candidate.
 
+| Checkpoint | Public commit | Evidence |
+| --- | --- | --- |
+| `checkpoint/reconciled-baseline` | `7f35006a06c502802758b76f8d6d31144294c9dd` | Reconciled starting point and baseline Cloud tests. |
+| `checkpoint/bluez-reliability` | `bfc3efd66538d8005a88049ae1cb70f799168c77` | Cloud tests and short BlueZ hardware trial. |
+| `checkpoint/hci-hardware-trial` | `26e258a3a1d92130a58ebd803c5e6874a59970bc` | Cloud tests and short BlueZ and HCI hardware trials. |
+
 | Channel | Tag example | Publication gate |
 | --- | --- | --- |
 | Alpha | `vX.Y.Z-alpha.1` | Core automated tests pass and known gaps are documented. Integration remains exploratory. |
