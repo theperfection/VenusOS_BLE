@@ -1,3 +1,8 @@
+# Optional. BlueZ is the default. HCI listens to an external scan.
+# [bluetooth]
+# backend = "hci"
+# adapter = "auto"
+
 [mqtt]
 enabled = false
 host = "mqtt.example.invalid"

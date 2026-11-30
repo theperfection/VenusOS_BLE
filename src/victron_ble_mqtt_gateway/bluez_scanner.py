@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import signal
 from typing import Any
@@ -8,11 +7,10 @@ from typing import Any
 import dbus
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
-from victron_ble.devices import Device, detect_device_type
-from victron_ble.scanner import DeviceDataEncoder
 
-from .config import DeviceConfig, normalize_ble_address
+from .advertisements import VICTRON_COMPANY_ID, VictronAdvertisements
 from .bridge import MultiBridge
+from .config import DeviceConfig
 
 logger = logging.getLogger(__name__)
 
@@ -27,21 +25,17 @@ UNSUPPORTED_FILTER_ERRORS = {
     "org.freedesktop.DBus.Error.UnknownMethod",
 }
 MAX_RETRY_SECONDS = 60
-VICTRON_COMPANY_ID = 0x02E1
-
 
 class BluezVictronScanner:
     # start() runs the GLib main loop itself and returns only once stopped.
     runs_until_stopped = True
 
     def __init__(self, devices: list[DeviceConfig], bridge: MultiBridge, adapter_path: str = "/org/bluez/hci0") -> None:
-        self.devices = {device.normalized_address: device for device in devices}
-        self.bridge = bridge
+        self.readings = VictronAdvertisements(devices, bridge)
         self.adapter_path = adapter_path
         self.bus: Any = None
         self.adapter: Any = None
         self.mainloop: Any = None
-        self._known_devices: dict[str, Device] = {}
         self.signal_sources: list[int] = []
         self.retry_source: int | None = None
         self.retry_seconds = 1
@@ -81,7 +75,7 @@ class BluezVictronScanner:
             bus_name=DBUS, path="/org/freedesktop/DBus", arg0=BLUEZ,
         )
 
-        logger.info("Listening for live Victron BLE advertisements from %s device(s)", len(self.devices))
+        logger.info("Listening for live Victron BLE advertisements from %s device(s)", len(self.readings.devices))
         self.retry_source = GLib.idle_add(self._attempt_discovery)
         self.mainloop.run()
 
@@ -218,39 +212,15 @@ class BluezVictronScanner:
         if not path.startswith(f"{self.adapter_path}/dev_"):
             return
         address = _address_from_props_or_path(props, path)
-        normalized_address = normalize_ble_address(address or "")
-        if normalized_address not in self.devices:
-            return
-
         manufacturer = props.get("ManufacturerData")
-        if not manufacturer or VICTRON_COMPANY_ID not in manufacturer:
+        if address is None or not manufacturer or VICTRON_COMPANY_ID not in manufacturer:
             return
 
-        raw_data = bytes(manufacturer[VICTRON_COMPANY_ID])
-        if not raw_data.startswith(b"\x10"):
-            return
         rssi = props.get("RSSI")
-        name = props.get("Name") or props.get("Alias")
-        try:
-            device = self._get_device(normalized_address, raw_data)
-            parsed = device.parse(raw_data)
-            payload = json.loads(json.dumps(parsed, cls=DeviceDataEncoder))
-        except Exception as error:
-            logger.warning("Failed to parse Victron advertisement from %s (%s)", address, type(error).__name__)
-            return
-
-        logger.debug("Parsed Victron advertisement from %s", address)
-        self.bridge.publish_reading(address=normalized_address, name=name, rssi=int(rssi) if rssi is not None else None, payload=payload)
-
-    def _get_device(self, address: str, raw_data: bytes) -> Device:
-        normalized = normalize_ble_address(address)
-        if normalized not in self._known_devices:
-            device_config = self.devices[normalized]
-            device_klass = detect_device_type(raw_data)
-            if not device_klass:
-                raise ValueError("Could not identify Victron device type")
-            self._known_devices[normalized] = device_klass(device_config.advertisement_key)
-        return self._known_devices[normalized]
+        self.readings.receive(
+            address, bytes(manufacturer[VICTRON_COMPANY_ID]),
+            int(rssi) if rssi is not None else None, props.get("Name") or props.get("Alias"),
+        )
 
 
 def _address_from_props_or_path(props: dict[str, Any], path: str) -> str | None:
